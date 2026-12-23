@@ -1,15 +1,15 @@
 // ---------------------------------------------------------------
-//  Einmalige Uebernahme der Einstellungen von Version 1.1.0 (deutsche
-//  Sektions- und Schluesselnamen) auf die englischen Namen ab 1.2.0.
+//  One-time transfer of the settings of version 1.1.0 (German
+//  section and key names) to the English names since 1.2.0.
 //
-//  So geht es: Vor den Binds merkt sich Vorhandene() alle Eintraege, die
-//  die cfg schon enthaelt. Nach den Binds geht Uebernehmen() die Tabelle
-//  unten durch; fuer jeden neuen Eintrag, den es NICHT schon unter dem
-//  neuen Namen gab, wird der alte Wert (BepInEx haelt unbekannte Eintraege
-//  in ConfigFile.OrphanedEntries) gelesen, bei Aufzaehlungen auf den neuen
-//  Mitgliedsnamen umgesetzt und in den neuen Eintrag geschrieben.
-//  Diese Datei haengt nur an BepInEx - sie wird auch vom Offline-Test
-//  verwendet.
+//  How it works: before the binds, Vorhandene() remembers all entries that
+//  the cfg already contains. After the binds, Uebernehmen() goes through the table
+//  below; for every new entry that did NOT already exist under the
+//  new name, the old value (BepInEx keeps unknown entries
+//  in ConfigFile.OrphanedEntries) is read, for enums converted to the new
+//  member name and written into the new entry.
+//  This file depends only on BepInEx - it is also used by the offline
+//  test.
 // ---------------------------------------------------------------
 using System;
 using System.Collections.Generic;
@@ -20,7 +20,7 @@ namespace Zielhilfe
 {
 	internal static class Einstellungsumzug
 	{
-		/// <summary>Eine Zeile der Tabelle: alter Platz -> neuer Platz.</summary>
+		/// <summary>One row of the table: old place -> new place.</summary>
 		internal struct Zeile
 		{
 			public string AltSektion, AltKey, NeuSektion, NeuKey;
@@ -28,7 +28,7 @@ namespace Zielhilfe
 
 		internal static readonly List<Zeile> Tabelle = Baue();
 
-		// Aufzaehlungen: alter Mitgliedsname -> neuer Mitgliedsname (je Typname).
+		// Enums: old member name -> new member name (per type name).
 		private static readonly Dictionary<string, Dictionary<string, string>> Werte = new Dictionary<string, Dictionary<string, string>>
 		{
 			["Ausloeser"] = new Dictionary<string, string>
@@ -51,7 +51,7 @@ namespace Zielhilfe
 			{
 				["Sichtbar"] = "Visible", ["Kopfmitte"] = "HeadCenter", ["Gesicht"] = "Face",
 				["Kiefer"] = "Jaw", ["Schaedeldecke"] = "Skull",
-				// uralter Wert aus der Zeit vor den Kopfboxen
+				// ancient value from the time before the head boxes
 				["Knochen"] = "Visible"
 			}
 		};
@@ -67,8 +67,8 @@ namespace Zielhilfe
 		private static List<Zeile> Baue()
 		{
 			List<Zeile> l = new List<Zeile>();
-			// Ab 1.3.0 wohnen die beiden Hauptschalter in "0 Quick Setup". Diese Zeilen
-			// stehen vorn, damit der erste Treffer (Fassung 1.2.0) vor dem deutschen gewinnt.
+			// Since 1.3.0 the two main switches live in "0 Quick Setup". These rows
+			// come first, so that the first match (version 1.2.0) wins over the German one.
 			A(l, "1 General", "0 Quick Setup", "Enabled", "Enabled");
 			A(l, "6 ESP", "0 Quick Setup", "Enabled", "Enemy ESP");
 			A(l, "1 Allgemein", "0 Quick Setup", "Eingeschaltet", "Enabled");
@@ -104,7 +104,7 @@ namespace Zielhilfe
 				"Nach Loslassen wieder greifen nach x Sekunden", "Re-engage after release (s)",
 				"Loesen nach Weg (Grad)", "Release after travel (degrees)",
 				"Magnet Nachziehzeit in Sekunden", "Magnet pull time in seconds");
-			// Waffenklassen: gleiche zehn Schluessel in sechs Sektionen.
+			// Weapon classes: the same ten keys in six sections.
 			string[] klassenSchluessel =
 			{
 				"Eigene Werte statt allgemeiner", "Use own values instead of general",
@@ -190,9 +190,9 @@ namespace Zielhilfe
 				"Blickfeld in Grad", "Field of view (degrees)",
 				"Zielwinkel vom Feuerpunkt statt von der Kamera", "Aim angle from fire point instead of camera");
 
-			// --- Aeltere Plaetze (vor 1.1.0): gelten nur, wenn es den Eintrag
-			// am neueren alten Platz nicht gibt (die Tabelle wird der Reihe nach
-			// abgearbeitet, der erste Treffer gewinnt).
+			// --- Older places (before 1.1.0): only apply if the entry does not exist
+			// at the newer old place (the table is processed in
+			// order, the first match wins).
 			A(l, "1 Allgemein", "9 Legacy Modes - General", "Wann sie zieht", "When it pulls");
 			A(l, "1 Allgemein", "8 Diagnostics",
 				"Diagnose ins Protokoll", "Diagnostics to log",
@@ -224,8 +224,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// BepInEx haelt Eintraege der cfg, die (noch) zu keinem Bind gehoeren, in der
-		/// privaten Eigenschaft ConfigFile.OrphanedEntries.
+		/// BepInEx keeps cfg entries that do not (yet) belong to any bind in the
+		/// private property ConfigFile.OrphanedEntries.
 		/// </summary>
 		internal static Dictionary<ConfigDefinition, string> Waisen(ConfigFile c)
 		{
@@ -233,14 +233,14 @@ namespace Zielhilfe
 			return pi?.GetValue(c, null) as Dictionary<ConfigDefinition, string>;
 		}
 
-		/// <summary>VOR den Binds aufrufen: alles, was die cfg schon enthaelt.</summary>
+		/// <summary>Call BEFORE the binds: everything the cfg already contains.</summary>
 		public static HashSet<ConfigDefinition> Vorhandene(ConfigFile c)
 		{
 			Dictionary<ConfigDefinition, string> w = Waisen(c);
 			return w == null ? new HashSet<ConfigDefinition>() : new HashSet<ConfigDefinition>(w.Keys);
 		}
 
-		/// <summary>Alten Wert auf den neuen Mitgliedsnamen umsetzen (nur bei umbenannten Aufzaehlungen).</summary>
+		/// <summary>Convert an old value to the new member name (only for renamed enums).</summary>
 		internal static string Umsetzen(Type typ, string alt)
 		{
 			string w = alt.Trim();
@@ -252,9 +252,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// NACH den Binds aufrufen. Liefert, wie viele Einstellungen aus den alten
-		/// Namen uebernommen wurden. Ueberschreibt nie einen Wert, den es unter dem
-		/// neuen Namen schon gab.
+		/// Call AFTER the binds. Returns how many settings were taken over from the old
+		/// names. Never overwrites a value that already existed under the
+		/// new name.
 		/// </summary>
 		public static int Uebernehmen(ConfigFile c, HashSet<ConfigDefinition> vorher)
 		{
@@ -291,7 +291,7 @@ namespace Zielhilfe
 					}
 					catch
 					{
-						// Wert nicht lesbar: neuer Eintrag behaelt seinen Standard.
+						// Value not readable: the new entry keeps its default.
 					}
 				}
 			}

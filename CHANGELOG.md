@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0 — 2026-12-23
+
+- Ported to **SPT 5.0.0** (EFT 1.3.5.1, BepInEx 6). This version does **not** run on SPT 4.1; the 4.1 releases stay available on GitHub.
+- **Moving targets:** the target speed is now measured from the real movement of the aim point. The value the game reports for bots was unreliable, so in close combat the assist could pull past the head and lead where none was needed.
+- The lead marker is hidden when the lead is too small to matter.
+
 ## 1.4.7 — 2026-11-09
 
 The aim assist no longer acts on enemies hidden behind cover a bullet could penetrate. Reported: "The aim assist should not shoot through hidden obstacles."

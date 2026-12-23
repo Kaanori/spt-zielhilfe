@@ -1,29 +1,30 @@
 // ---------------------------------------------------------------
-//  "0 Quick Setup" (ab 1.3.0) - die wenigen Einstellungen, die fast alle
-//  brauchen, ganz oben im F12-Menue:
+//  "0 Quick Setup" (since 1.3.0) - the few settings that almost everyone
+//  needs, at the very top of the F12 menu:
 //
-//    Enabled           Hauptschalter (frueher "1 General" / Enabled)
+//    Enabled           main switch (formerly "1 General" / Enabled)
 //    Strength          Light / Medium / Strong / Custom
 //    Aim at            Smart / Head / Body / Custom
-//    Enemy ESP         ESP an/aus (frueher "6 ESP" / Enabled)
-//    Show all settings aus = nur diese Sektion + ein paar Wichtige
+//    Enemy ESP         ESP on/off (formerly "6 ESP" / Enabled)
+//    Show all settings off = only this section + a few important ones
 //
-//  Strength und Aim at schreiben nur in BESTEHENDE Einstellungen (1b, 1c-1h,
-//  2 Target, 1b Zonen) - es gibt keine zweite Wahrheit. Aendert der Nutzer
-//  danach einen dieser Werte von Hand, springt die Wahl auf das, was die Werte
-//  gerade ergeben (ein passendes Preset oder Custom). Die Wahl "Custom" selbst
-//  aendert nichts.
+//  Strength and Aim at only write into EXISTING settings (1b, 1c-1h,
+//  2 Target, 1b zones) - there is no second source of truth. If the user
+//  then changes one of these values by hand, the choice jumps to whatever the values
+//  currently amount to (a matching preset or Custom). The choice "Custom" itself
+//  changes nothing.
 //
-//  BESTEHENDE NUTZER: Beim ersten Start nach dem Update (Strength fehlt in der
-//  cfg) werden KEINE Werte angefasst. Es wird nur gelesen, was die Werte
-//  ergeben: passt alles genau zu Light/Medium/Strong, wird das eingetragen,
-//  sonst Custom. "Show all settings" steht dort auf an, damit nichts
-//  verschwindet; bei einer frischen Installation auf aus.
+//  EXISTING USERS: on the first start after the update (Strength missing in the
+//  cfg) NO values are touched. It only reads what the values
+//  amount to: if everything matches Light/Medium/Strong exactly, that is entered,
+//  otherwise Custom. "Show all settings" is set to on there, so that nothing
+//  disappears; on a fresh installation to off.
 //
-//  Die Preset-Tabelle und die Erkennung haengen nur an den Einstellungs-
-//  Eintraegen - der Offline-Test (Zielhilfe-QuickSetupTest/) laedt die gebaute DLL und
-//  ruft sie ueber Reflexion auf.
+//  The preset table and the detection depend only on the setting
+//  entries - the offline test (Zielhilfe-QuickSetupTest/) loads the built DLL and
+//  calls them via reflection.
 // ---------------------------------------------------------------
+using BepInEx.Unity.IL2CPP;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -49,9 +50,9 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Alle Binds laufen hierueber: Der Eintrag bekommt immer ein
-	/// ConfigurationManagerAttributes-Etikett, damit "Show all settings" ihn
-	/// ueber das Feld Browsable aus- und einblenden kann.
+	/// All binds go through here: the entry always gets a
+	/// ConfigurationManagerAttributes tag, so that "Show all settings" can
+	/// hide and show it via the Browsable field.
 	/// </summary>
 	internal static class Eintrag
 	{
@@ -101,10 +102,10 @@ namespace Zielhilfe
 		private static List<ConfigEntryBase> _gesteuertZiel;
 
 		// ---- Presets ------------------------------------------------------
-		// Je Zeile: Light, Medium, Strong.
-		// 1b: Radius in m, Anziehung, Reibung, Magnet (Grad/s), Mitdrehen-Anteil,
-		//     Einfang-Schub max (Grad/s), Korrektur-Deckel (Grad/s).
-		// Medium = die Werksvorgaben (so war das Mod bis 1.2.0 eingestellt).
+		// Per row: Light, Medium, Strong.
+		// 1b: radius in m, attraction, friction, magnet (deg/s), turn-along share,
+		//     catch boost max (deg/s), correction cap (deg/s).
+		// Medium = the factory defaults (this is how the mod was set up until 1.2.0).
 		internal static readonly float[][] Allgemein =
 		{
 			new[] { 0.50f, 0.30f, 0.15f,  4f, 0.4f, 20f,  60f },
@@ -112,8 +113,8 @@ namespace Zielhilfe
 			new[] { 1.00f, 0.75f, 0.45f, 14f, 0.9f, 60f, 200f }
 		};
 
-		// DMR/Scharfschuetze und Schrot haben ab Werk eigene Werte (1f/1g, "Use own
-		// values" an). Je Zeile: Radius, Anziehung, Reibung, Magnet.
+		// DMR/sniper and shotgun have their own factory values (1f/1g, "Use own
+		// values" on). Per row: radius, attraction, friction, magnet.
 		internal static readonly float[][] Dmr =
 		{
 			new[] { 0.35f, 0.30f, 0.20f,  4f },
@@ -133,7 +134,7 @@ namespace Zielhilfe
 			l.Add(new KeyValuePair<ConfigEntryBase, object>(e, wert));
 		}
 
-		/// <summary>Alle Eintraege samt Sollwert, die ein Preset festlegt.</summary>
+		/// <summary>All entries with their target value that a preset defines.</summary>
 		internal static List<KeyValuePair<ConfigEntryBase, object>> StaerkeWerte(Staerke s)
 		{
 			int n = (int)s;
@@ -162,14 +163,14 @@ namespace Zielhilfe
 				Fuer(l, Einstellungen.KlasseStaerke[i], k.Value[1]);
 				Fuer(l, Einstellungen.KlasseReibung[i], k.Value[2]);
 				Fuer(l, Einstellungen.KlasseMagnet[i], k.Value[3]);
-				// Mitdrehen und Schub wie allgemein, damit die Klasse nicht aus der Reihe laeuft.
+				// Turn-along and boost as in general, so that the class does not get out of line.
 				Fuer(l, Einstellungen.KlasseMitAnteil[i], a[4]);
 				Fuer(l, Einstellungen.KlasseSchubMax[i], a[5]);
 			}
 			return l;
 		}
 
-		/// <summary>Smart = nach Panzerung waehlen (Werk); Head/Body = feste Stelle.</summary>
+		/// <summary>Smart = choose by armor (factory); Head/Body = fixed spot.</summary>
 		internal static List<KeyValuePair<ConfigEntryBase, object>> ZielWerte(Zielwahl z)
 		{
 			List<KeyValuePair<ConfigEntryBase, object>> l = new List<KeyValuePair<ConfigEntryBase, object>>();
@@ -205,7 +206,7 @@ namespace Zielhilfe
 			return true;
 		}
 
-		/// <summary>Welches Preset ergeben die Werte gerade? Custom, wenn keins passt.</summary>
+		/// <summary>Which preset do the values currently amount to? Custom if none fits.</summary>
 		internal static Staerke ErkenneStaerke()
 		{
 			foreach (Staerke s in new[] { Staerke.Medium, Staerke.Light, Staerke.Strong })
@@ -250,14 +251,14 @@ namespace Zielhilfe
 			_datei.Save();
 		}
 
-		// ---- Anlegen ------------------------------------------------------
+		// ---- Creation ------------------------------------------------------
 
 		private static ConfigDescription Reihe(string text, int platz)
 		{
 			return new ConfigDescription(text, null, new ConfigurationManagerAttributes { Order = platz });
 		}
 
-		/// <summary>Zeigen die Eintraege, die auch bei "Show all settings" = aus sichtbar bleiben.</summary>
+		/// <summary>Show the entries that stay visible even with "Show all settings" = off.</summary>
 		private static readonly string[] Wichtig =
 		{
 			"1 General|Hotkey",
@@ -274,7 +275,7 @@ namespace Zielhilfe
 			"7 AFK Guard|Toggle hotkey"
 		};
 
-		/// <summary>VOR NachUebernahme: legt die drei neuen Eintraege an (Enabled und Enemy ESP legen Zielhilfe.cs / Esp.cs an).</summary>
+		/// <summary>BEFORE NachUebernahme: creates the three new entries (Enabled and Enemy ESP are created by Zielhilfe.cs / Esp.cs).</summary>
 		public static void Anlegen(ConfigFile c, HashSet<ConfigDefinition> vorher)
 		{
 			_datei = c;
@@ -305,8 +306,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// NACH der Einstellungsuebernahme (Migration.cs): jetzt stehen die Werte
-		/// des Nutzers in den Eintraegen. Hier wird ERKANNT, nie ueberschrieben.
+		/// AFTER the settings transfer (Migration.cs): now the user's values
+		/// are in the entries. Here things are DETECTED, never overwritten.
 		/// </summary>
 		public static void NachUebernahme(ConfigFile c, HashSet<ConfigDefinition> vorher)
 		{
@@ -328,8 +329,8 @@ namespace Zielhilfe
 				}
 				else
 				{
-					// Normaler Start: stimmt die gespeicherte Wahl nicht mehr zu den Werten
-					// (cfg von Hand bearbeitet), zieht die WAHL nach - die Werte bleiben.
+					// Normal start: if the saved choice no longer matches the values
+					// (cfg edited by hand), the CHOICE follows - the values stay.
 					if (StaerkeWahl.Value != Staerke.Custom && StaerkeWahl.Value != ErkenneStaerke())
 					{
 						StaerkeWahl.Value = ErkenneStaerke();
@@ -353,7 +354,7 @@ namespace Zielhilfe
 			c.SettingChanged += Geaendert;
 		}
 
-		// ---- Laufzeit -----------------------------------------------------
+		// ---- Runtime -----------------------------------------------------
 
 		private static void Geaendert(object sender, SettingChangedEventArgs e)
 		{
@@ -408,7 +409,7 @@ namespace Zielhilfe
 			}
 		}
 
-		/// <summary>Blendet Eintraege ein/aus (Feld Browsable; der ConfigurationManager liest es beim Aufbau der Liste).</summary>
+		/// <summary>Shows/hides entries (Browsable field; the ConfigurationManager reads it when building the list).</summary>
 		internal static void Sichtbarkeit()
 		{
 			bool alle = AlleZeigen.Value;
@@ -421,8 +422,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Pro Bild aufgerufen: ist F12 offen, wenn "Show all settings" umgeschaltet wurde,
-		/// laesst die Liste neu aufbauen (nicht mitten im Zeichnen des Menues).
+		/// Called every frame: if F12 is open when "Show all settings" was toggled,
+		/// has the list rebuilt (not in the middle of drawing the menu).
 		/// </summary>
 		public static void Tick()
 		{
@@ -433,7 +434,7 @@ namespace Zielhilfe
 			_neuBauen = false;
 			try
 			{
-				foreach (KeyValuePair<string, BepInEx.PluginInfo> p in BepInEx.Bootstrap.Chainloader.PluginInfos)
+				foreach (KeyValuePair<string, BepInEx.PluginInfo> p in IL2CPPChainloader.Instance.Plugins)
 				{
 					if (p.Key.IndexOf("configurationmanager", StringComparison.OrdinalIgnoreCase) < 0 || p.Value.Instance == null)
 					{
@@ -450,7 +451,7 @@ namespace Zielhilfe
 			}
 			catch
 			{
-				// Kein Drama: dann zeigt F12 die Aenderung beim naechsten Oeffnen.
+				// No big deal: then F12 shows the change the next time it is opened.
 			}
 		}
 	}

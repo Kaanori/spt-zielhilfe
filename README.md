@@ -1,6 +1,6 @@
 # Zielhilfe (aim assist)
 
-A configurable single-player aim assist for SPT 4.1.6 (BepInEx client plugin): it nudges your own mouse movement toward enemy hit zones, with bullet-drop and lead compensation computed from the loaded round.
+A configurable single-player aim assist for SPT 5.0.0 (BepInEx client plugin): it nudges your own mouse movement toward enemy hit zones, with bullet-drop and lead compensation computed from the loaded round.
 
 > **WARNING - single-player only. This is a cheat-like mod.**
 >
@@ -26,17 +26,17 @@ Over time it got more and more complex and better. After 2 months I'm giving it 
 the public.
 
 Kaan has no programming background, played with the mod
-on SPT 4.1.6, reported what went wrong, and Claude fixed it. No human programmer
+on SPT 5.0.0, reported what went wrong, and Claude fixed it. No human programmer
 has reviewed the code. It is open source so anyone can check it — if you find a
 bug, please open an [issue](https://github.com/Kaanori/spt-zielhilfe/issues).
 
 ## Requirements
 
-- SPT 4.1.6 (EFT 0.16.9). BepInEx ships with SPT.
+- SPT 5.0.0 (EFT 1.3.5.1). This version does not run on SPT 4.1 - see the older releases for that. BepInEx ships with SPT.
 
 ## Installation
 
-1. Download `Zielhilfe-1.4.7.zip` from the [Releases](https://github.com/Kaanori/spt-zielhilfe/releases) page.
+1. Download `Zielhilfe-2.0.0.zip` from the [Releases](https://github.com/Kaanori/spt-zielhilfe/releases) page.
 2. Extract it **into your SPT game folder** (the folder that contains `EscapeFromTarkov.exe`).
    The ZIP already has the right layout; the mod ends up in `BepInEx/plugins/`.
    On Windows, make sure "Extract All" does not add an extra subfolder.
@@ -364,7 +364,7 @@ Used only when "Assist type" is LegacySoftAim or LegacyLockOn (except where note
 
 ## Compatibility
 
-- Works standalone. Requires only **SPT 4.1.6** and BepInEx (which SPT ships with). The F12 menu needs the BepInEx Configuration Manager (normally already part of an SPT install).
+- Works standalone. Requires only **SPT 5.0.0** and BepInEx (which SPT ships with). The F12 menu needs the BepInEx Configuration Manager (normally already part of an SPT install).
 - It hooks the game's mouse-input translator (look axes) and observes shots and hits (own shots, hit callbacks, bullet collisions) with Harmony. These hooks are resolved by method reference, so a game update that changes the signatures fails at load instead of misbehaving.
 - **Auto Ranging / automatic zero.** Bullet-drop compensation is computed against the zero distance the sight currently reports. If another mod sets the zero to the target distance automatically, there is little drop left to compensate; the code accounts for this (it only applies the part not already covered by the zero).
 - **Scopes / FSR.** The mod works from the aim camera and the active scope's magnification. Settings in degrees are scaled by the magnification where documented ("Divide caps by zoom"). Behaviour with third-party scope or FSR/upscaling mods has not been verified.
@@ -393,11 +393,11 @@ Both are **off by default**.
 - **AFK guard limits:** it does not move, take cover, heal, throw grenades, switch weapons or fix weapon malfunctions (it stops firing and shows "weapon malfunction - fix it yourself"). It only sees bots that are in its range or that shot at you; an enemy sneaking up from behind beyond the range is only noticed once it shoots. A bot whose bullet passes close to you while shooting at someone else also counts as an attacker. Being hit by explosions or melee counts as a hit from that bot. It cannot help if your position is bad - pick a corner with few approaches.
 - Fences, foliage and other deviating materials can still deflect bullets even when counted as passable.
 - Frosted glass is recognised only by the name of its render material or shader ("frost", "milk", "matt", "opaque" ...); frosted panes with a neutral material name still count as clear glass.
-- The JSON field names inside the combat recordings are German (see `AUFZEICHNUNG-FORMAT.md` in the source); everything else is English.
+- The JSON field names inside the combat recordings are German (see `RECORDING-FORMAT.md` in the source); everything else is English.
 
 ## Building from source
 
-Needs the .NET 10 SDK and an SPT 4.1.6 installation to build against.
+Needs the .NET 10 SDK. The game references come from NuGet (see `nuget.config`).
 
 ```bash
 ./build.sh             # Linux: build only

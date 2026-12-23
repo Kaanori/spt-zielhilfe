@@ -1,31 +1,31 @@
 // ---------------------------------------------------------------
-//  Ruhe im Zielpunkt (ab 1.4.1) - reine Logik ohne Unity, damit der
-//  Offline-Test (Zielhilfe-QuickSetupTest/) sie per Reflexion pruefen kann.
+//  Calm at the aim point (since 1.4.1) - pure logic without Unity, so that the
+//  offline test (Zielhilfe-QuickSetupTest/) can check it via reflection.
 //
-//  Die Zielwahl ("Visible"-Kopfbox, Brust-Ausweichen) laeuft in jedem Bild
-//  neu. Flackert die Sicht an einer Deckungskante, springt der Zielpunkt
-//  zwischen zwei Stellen hin und her - die Schusslinie wandert mit, der
-//  Feuerstoss wird abgebrochen oder trifft daneben. Zwei kleine Zustands-
-//  halter schaffen Ruhe:
+//  The target selection ("Visible" head box, chest fallback) runs anew
+//  every frame. If sight flickers at the edge of cover, the aim point jumps
+//  back and forth between two spots - the line of fire moves along, the
+//  burst is aborted or misses. Two small state
+//  holders bring calm:
 //
-//    BoxHalter  - die einmal gewaehlte Kopfbox bleibt, solange sie frei ist;
-//                 neu gewaehlt wird erst, wenn sie verdeckt ist.
-//    Entprellung- Sichtzustand je Trefferzone (Kopf/Rumpf/Becken/Beine) fuer
-//                 Soft Aim per Maus: eine Zone gilt erst als zu, wenn sie
-//                 eine Weile zu war, und erst als wieder frei, wenn sie eine
-//                 Weile frei war - sonst wechselt die Anziehung bei jedem
-//                 Flackern zwischen Kopf und Rumpf.
-//    ZonenRuhe  - Kopf <-> Brust (Kopf verdeckt): erst nach einer kurzen
-//                 Zeit umschalten, nicht bei jedem Flackern. Waehrend eines
-//                 Feuerstosses ist der Wechsel gesperrt.
+//    BoxHalter  - the once chosen head box stays as long as it is clear;
+//                 a new one is chosen only once it is covered.
+//    Debouncing - sight state per hit zone (head/torso/pelvis/legs) for
+//                 Soft Aim by mouse: a zone only counts as blocked once it
+//                 has been blocked for a while, and only as clear again once it has
+//                 been clear for a while - otherwise the attraction switches with every
+//                 flicker between head and torso.
+//    ZonenRuhe  - head <-> chest (head covered): switch only after a short
+//                 time, not on every flicker. During a
+//                 burst the switch is locked.
 //
-//  Beide Halter gelten je Ziel: ein anderes Ziel setzt sie zurueck.
+//  Both holders apply per target: a different target resets them.
 // ---------------------------------------------------------------
 using System;
 
 namespace Zielhilfe
 {
-	/// <summary>Merkt je Ziel die zuletzt gewaehlte freie Kopfbox (als int-Kennung).</summary>
+	/// <summary>Remembers per target the last chosen clear head box (as an int ID).</summary>
 	internal sealed class BoxHalter
 	{
 		internal static readonly BoxHalter Instanz = new BoxHalter();
@@ -42,11 +42,11 @@ namespace Zielhilfe
 			_hat = false;
 		}
 
-		/// <summary>Die gehaltene Box dieses Ziels, falls vorhanden.</summary>
+		/// <summary>The held box of this target, if any.</summary>
 		internal bool Gehalten(object ziel, out int box)
 		{
 			box = _box;
-			return _hat && ReferenceEquals(_ziel, ziel);
+			return _hat && Spiel.Gleich(_ziel, ziel);
 		}
 
 		internal void Merke(object ziel, int box)
@@ -57,10 +57,10 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Waehlt die Box: die gehaltene, solange sie frei ist (und halten gilt),
-		/// sonst die erste freie in der Reihenfolge. -1, wenn keine frei ist.
-		/// Die Sichtpruefung kommt als Funktion, damit nur geprueft wird, was
-		/// noetig ist (jede Pruefung ist ein Strahl).
+		/// Chooses the box: the held one as long as it is clear (and holding applies),
+		/// otherwise the first clear one in order. -1 if none is clear.
+		/// The sight check is passed as a function, so that only what is
+		/// necessary gets checked (every check is a ray).
 		/// </summary>
 		internal int Waehle(object ziel, int[] reihenfolge, Func<int, bool> frei, bool halten = true)
 		{
@@ -81,22 +81,22 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Kopf oder Brust, wenn der Kopf verdeckt ist. Zum Brustziel wechselt man
-	/// erst, wenn der Kopf <see cref="Abwurf"/> Sekunden am Stueck verdeckt war,
-	/// zurueck zum Kopf erst nach <see cref="Rueck"/> Sekunden am Stueck frei.
-	/// Beim ersten Bild eines Ziels gilt sofort, was Sache ist.
+	/// Head, or chest if the head is covered. It only switches to the chest target
+	/// once the head has been covered for <see cref="Abwurf"/> seconds in a row,
+	/// back to the head only after <see cref="Rueck"/> seconds of being clear in a row.
+	/// On the first frame of a target the actual state applies immediately.
 	/// </summary>
 	internal sealed class ZonenRuhe
 	{
 		internal static readonly ZonenRuhe Instanz = new ZonenRuhe();
 
-		/// <summary>Kopf muss so lange verdeckt sein, bevor auf die Brust gewechselt wird.</summary>
+		/// <summary>Head must be covered this long before switching to the chest.</summary>
 		internal const float Abwurf = 0.2f;
 
-		/// <summary>Kopf muss so lange frei sein, bevor von der Brust zurueck gewechselt wird.</summary>
+		/// <summary>Head must be clear this long before switching back from the chest.</summary>
 		internal const float Rueck = 0.35f;
 
-		/// <summary>Waehrend eines Feuerstosses nicht umschalten (Zielpunkt bleibt).</summary>
+		/// <summary>Do not switch during a burst (the aim point stays).</summary>
 		internal bool Gesperrt;
 
 		private object _ziel;
@@ -127,13 +127,13 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Pro Bild. Liefert, ob auf die Brust gezielt werden soll.
-		/// <paramref name="erlaubt"/> = die Einstellung "Fall back to chest" -
-		/// ausser die AFK-Wache hat die Brust erzwungen (<see cref="Erzwinge"/>).
+		/// Per frame. Returns whether the chest should be aimed at.
+		/// <paramref name="erlaubt"/> = the setting "Fall back to chest" -
+		/// unless the AFK guard has forced the chest (<see cref="Erzwinge"/>).
 		/// </summary>
 		internal bool Schritt(object ziel, float jetzt, bool kopfFrei, bool erlaubt)
 		{
-			if (!ReferenceEquals(_ziel, ziel))
+			if (!Spiel.Gleich(_ziel, ziel))
 			{
 				Neu(ziel, jetzt, kopfFrei);
 			}
@@ -159,8 +159,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Die Schussbahn zum Kopf ist nachweislich zu (AFK-Wache): ab jetzt Brust,
-		/// auch wenn "Fall back to chest" aus ist, bis der Kopf wieder lange genug frei ist.
+		/// The line of fire to the head is proven to be blocked (AFK guard): from now on chest,
+		/// even if "Fall back to chest" is off, until the head has been clear long enough again.
 		/// </summary>
 		internal void Erzwinge(object ziel, float jetzt)
 		{
@@ -168,7 +168,7 @@ namespace Zielhilfe
 			{
 				return;
 			}
-			if (!ReferenceEquals(_ziel, ziel))
+			if (!Spiel.Gleich(_ziel, ziel))
 			{
 				Neu(ziel, jetzt, false);
 			}
@@ -180,14 +180,14 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Zielwahl der AFK-Wache mit Zeitgedaechtnis, ohne Unity: wie lange war das
-	/// aktuelle Ziel schon nicht mehr zu sehen? Reicht an <see cref="AfkVorrang"/> weiter.
+	/// Target selection of the AFK guard with time memory, without Unity: how long has the
+	/// current target already not been visible? Passes on to <see cref="AfkVorrang"/>.
 	/// </summary>
 	internal sealed class VerlustZaehler
 	{
 		private float _verloren;
 
-		/// <summary>Sekunden am Stueck ohne Schussbahn zum aktuellen Ziel.</summary>
+		/// <summary>Seconds in a row without a line of fire to the current target.</summary>
 		internal float Verloren => _verloren;
 
 		internal void Zuruecksetzen()
@@ -195,7 +195,7 @@ namespace Zielhilfe
 			_verloren = 0f;
 		}
 
-		/// <summary>Pro Bild. Liefert, ob das Ziel noch gehalten wird (Verlust nicht laenger als haltezeit).</summary>
+		/// <summary>Per frame. Returns whether the target is still held (loss not longer than haltezeit).</summary>
 		internal bool Schritt(float dt, bool frei, float haltezeit)
 		{
 			_verloren = frei ? 0f : _verloren + Math.Max(0f, dt);
@@ -204,9 +204,9 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Entprellter Wahr/Falsch-Zustand je Ziel (z. B. "Zone frei"): schaltet erst
-	/// um, wenn der rohe Wert die jeweilige Zeit am Stueck anders war. Beim ersten
-	/// Bild eines Ziels gilt der rohe Wert sofort.
+	/// Debounced true/false state per target (e.g. "zone clear"): only switches
+	/// once the raw value has been different for the respective time in a row. On the first
+	/// frame of a target the raw value applies immediately.
 	/// </summary>
 	internal sealed class Entprellung
 	{
@@ -225,11 +225,11 @@ namespace Zielhilfe
 			_ziel = null;
 		}
 
-		/// <param name="einschalt">Sekunden, die roh == wahr sein muss, bis wahr gilt.</param>
-		/// <param name="ausschalt">Sekunden, die roh == falsch sein muss, bis falsch gilt.</param>
+		/// <param name="einschalt">Seconds that raw == true must hold until true applies.</param>
+		/// <param name="ausschalt">Seconds that raw == false must hold until false applies.</param>
 		internal bool Schritt(object ziel, float jetzt, bool roh, float einschalt, float ausschalt)
 		{
-			if (!ReferenceEquals(_ziel, ziel))
+			if (!Spiel.Gleich(_ziel, ziel))
 			{
 				_ziel = ziel;
 				_stand = roh;

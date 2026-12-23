@@ -1,16 +1,16 @@
 // ---------------------------------------------------------------
-//  Kampf-Aufzeichnung der Zielhilfe.
+//  Combat recording of the aim assist.
 //
-//  Schreibt jedes Gefecht bildgenau als JSON Lines (gzip) mit, damit eine
-//  Simulation Kaans echte Kaempfe mit anderen Einstellungen nachspielen
-//  kann. Format: AUFZEICHNUNG-FORMAT.md neben dem Quelltext.
+//  Writes every fight frame by frame as JSON Lines (gzip), so that a
+//  simulation can replay Kaan's real fights with different settings.
+//  Format: RECORDING-FORMAT.md next to the source.
 //
-//  Leistung: je Bild wird EINE Zeile in einen wiederverwendeten
-//  StringBuilder formatiert (Zahlen ohne ToString), in einen
-//  wiederverwendeten char-Puffer kopiert und in Byte-Bloecke aus einem
-//  Vorrat kodiert. Gzip und Datei laufen in einem Hintergrund-Faden.
-//  Ausserhalb eines Gefechts landet die Zeile in einem Ringpuffer
-//  (1 s Vorlauf). Gegner, die nicht das Ziel sind, nur mit 10 Hz.
+//  Performance: per frame ONE line is formatted into a reused
+//  StringBuilder (numbers without ToString), copied into a
+//  reused char buffer and encoded into byte blocks from a
+//  pool. Gzip and file run on a background thread.
+//  Outside a fight the line goes into a ring buffer
+//  (1 s lead-in). Opponents that are not the target only at 10 Hz.
 // ---------------------------------------------------------------
 using System;
 using System.Collections.Concurrent;
@@ -44,7 +44,7 @@ namespace Zielhilfe
 
 		private const int MaxGegner = 8;
 
-		// --- Maus aus dem Abgriff (je Bild) ---------------------------------
+		// --- Mouse from the tap (per frame) ---------------------------------
 		private static float _rohX, _rohY, _fertigX, _fertigY;
 
 		private static int _sx = 1, _sy = 1, _rohBild = -99, _fertigBild = -99;
@@ -65,7 +65,7 @@ namespace Zielhilfe
 			_fertigBild = Time.frameCount;
 		}
 
-		// --- Zustand Raid / Gefecht -----------------------------------------
+		// --- Raid / fight state -----------------------------------------
 		private static bool _raid;
 
 		private static string _raidOrdner;
@@ -92,7 +92,7 @@ namespace Zielhilfe
 
 		private static char[] _zeichen = new char[16384];
 
-		// Ringpuffer fuer den Vorlauf.
+		// Ring buffer for the lead-in.
 		private sealed class RingZeile
 		{
 			public char[] Text = new char[4096];
@@ -106,7 +106,7 @@ namespace Zielhilfe
 
 		private static int _ringPos;
 
-		// Gegner-Merkzettel (je Player).
+		// Opponent notepad (per Player).
 		private sealed class GegnerInfo
 		{
 			public string Id = "", Name = "", Rolle = "";
@@ -128,10 +128,10 @@ namespace Zielhilfe
 
 		private static readonly float[] _wahlAbstand = new float[MaxGegner];
 
-		// --- Schreiber im Hintergrund ---------------------------------------
+		// --- Background writer ---------------------------------------
 		private struct Auftrag
 		{
-			public int Art; // 0 oeffnen, 1 Daten, 2 schliessen, 3 alte Raids aufraeumen
+			public int Art; // 0 open, 1 data, 2 close, 3 clean up old raids
 
 			public string Pfad;
 
@@ -243,7 +243,7 @@ namespace Zielhilfe
 				return;
 			}
 			string[] ordner = Directory.GetDirectories(wurzel);
-			Array.Sort(ordner, StringComparer.Ordinal); // Name beginnt mit Datum-Uhrzeit
+			Array.Sort(ordner, StringComparer.Ordinal); // Name starts with date and time
 			for (int i = 0; i < ordner.Length - behalten; i++)
 			{
 				try
@@ -298,7 +298,7 @@ namespace Zielhilfe
 			_rohBytes += laenge + 1;
 		}
 
-		// --- Oeffentliche Ereignisse ----------------------------------------
+		// --- Public events ----------------------------------------
 		private static readonly StringBuilder _eb = new StringBuilder(512);
 
 		private static void PatroneText(StringBuilder s, string feld, AmmoTemplate p, Weapon w)
@@ -317,7 +317,7 @@ namespace Zielhilfe
 			s.Append('}');
 		}
 
-		/// <summary>Fertiges Ereignis (JSON-Objekt) fuer die naechste Bildzeile, z. B. "ergebnis" aus Einschlag.cs.</summary>
+		/// <summary>Finished event (JSON object) for the next frame line, e.g. "ergebnis" from Einschlag.cs.</summary>
 		internal static void EreignisDazu(string json)
 		{
 			if (!Einstellungen.KampfAufzeichnung.Value)
@@ -445,7 +445,7 @@ namespace Zielhilfe
 			_ereignisse.Add(_eb.ToString());
 		}
 
-		// --- Je Bild --------------------------------------------------------
+		// --- Per frame --------------------------------------------------------
 		public static void Bild(Player ich, Camera kamera)
 		{
 			if (ich == null)
@@ -461,7 +461,7 @@ namespace Zielhilfe
 			}
 
 			Player ziel = (SoftAim.TeilBild >= Time.frameCount - 1) ? SoftAim.AktuellesZiel : null;
-			if ((object)ziel != _letztesZiel)
+			if (!Spiel.Gleich(ziel, _letztesZiel))
 			{
 				_eb.Length = 0;
 				_eb.Append("{\"typ\":\"zielwechsel\",\"neu\":");
@@ -537,7 +537,7 @@ namespace Zielhilfe
 			string karte = Sauber(Spielzugriff.Welt?.LocationId ?? "unknown");
 			string wurzel = Path.Combine(BepInEx.Paths.BepInExRootPath, "Zielhilfe-Recordings");
 			_raidOrdner = Path.Combine(wurzel, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + karte);
-			// Aelteste Ordner entfernen, so dass mit diesem hoechstens N bleiben.
+			// Remove the oldest folders so that with this one at most N remain.
 			Einreihen(new Auftrag { Art = 3, Pfad = wurzel, Laenge = Math.Max(0, Einstellungen.AufzMaxRaids.Value - 1) });
 			for (int i = 0; i < _ring.Length; i++)
 			{
@@ -565,13 +565,13 @@ namespace Zielhilfe
 			string pfad = Path.Combine(_raidOrdner, $"fight-{_gefechtNr:000}-{DateTime.Now:HHmmss}.jsonl.gz");
 			Einreihen(new Auftrag { Art = 0, Pfad = pfad });
 			_gefecht = true;
-			// Kopfzeile.
+			// Header line.
 			StringBuilder k = new StringBuilder(8192);
 			KopfSchreiben(k, ich, jetzt);
 			char[] kz = new char[k.Length];
 			k.CopyTo(0, kz, 0, k.Length);
 			Ausgeben(kz, kz.Length);
-			// Vorlauf aus dem Ring, in zeitlicher Reihenfolge.
+			// Lead-in from the ring, in chronological order.
 			for (int i = 0; i < _ring.Length; i++)
 			{
 				RingZeile r = _ring[(_ringPos + i) % _ring.Length];
@@ -655,7 +655,7 @@ namespace Zielhilfe
 			k.Append("]}}");
 		}
 
-		/// <summary>Formatiert die Bildzeile in _sb. Liefert, ob ein Feind mich sieht (Gefecht-Ausloeser).</summary>
+		/// <summary>Formats the frame line into _sb. Returns whether an enemy sees me (fight trigger).</summary>
 		private static bool ZeileSchreiben(Player ich, Camera kamera, Player ziel, float jetzt)
 		{
 			StringBuilder s = _sb;
@@ -666,7 +666,7 @@ namespace Zielhilfe
 			Zahl(s, Time.deltaTime, 5);
 			s.Append(",\"f\":").Append(bild);
 
-			// --- ich ---
+			// --- me ---
 			s.Append(",\"ich\":{\"p\":");
 			V3(s, ich.Position, 3);
 			s.Append(",\"v\":");
@@ -746,7 +746,7 @@ namespace Zielhilfe
 			}
 			s.Append("}}");
 
-			// --- Maus ---
+			// --- mouse ---
 			s.Append(",\"maus\":{\"eingabe\":").Append(_rohBild == bild ? '1' : '0').Append(',');
 			if (_rohBild == bild)
 			{
@@ -789,7 +789,7 @@ namespace Zielhilfe
 			Zahl(s, SoftAim.SchubRest, 3);
 			s.Append('}');
 
-			// --- Ziel der Hilfe ---
+			// --- target of the assist ---
 			if (ziel != null && SoftAim.HatZiel)
 			{
 				s.Append(",\"hilfe\":{\"ziel\":");
@@ -823,7 +823,7 @@ namespace Zielhilfe
 				Zahl(s, Zielpunkt.LetzterFall * 100f, 1);
 				s.Append(",\"entf\":");
 				Zahl(s, Zielpunkt.LetzteEntfernung, 1);
-				// Seit 03.11. unabhaengig von "Zone nach Panzerung" (vorher immer 0).
+				// Since 03.11. independent of "Zone by armor" (previously always 0).
 				Panzerung.StreuungAuffrischen(ich);
 				s.Append(",\"streuung\":");
 				Zahl(s, Panzerung.Streuung, 4);
@@ -841,10 +841,10 @@ namespace Zielhilfe
 				s.Append("]}");
 			}
 
-			// --- Gegner ---
+			// --- opponents ---
 			bool siehtMich = GegnerSchreiben(s, ich, kamera, ziel, jetzt);
 
-			// --- Ereignisse ---
+			// --- events ---
 			if (_ereignisse.Count > 0)
 			{
 				s.Append(",\"ev\":[");
@@ -864,7 +864,7 @@ namespace Zielhilfe
 
 		private static bool GegnerSchreiben(StringBuilder s, Player ich, Camera kamera, Player ziel, float jetzt)
 		{
-			List<Player> liste = Spielzugriff.Welt?.AllAlivePlayersList;
+			Il2CppSystem.Collections.Generic.List<Player> liste = Spielzugriff.Welt?.AllAlivePlayersList;
 			bool siehtMich = false;
 			int anzahl = 0;
 			for (int i = 0; i < MaxGegner; i++)
@@ -882,7 +882,7 @@ namespace Zielhilfe
 				for (int i = 0; i < liste.Count; i++)
 				{
 					Player p = liste[i];
-					if (p == null || (object)p == ich || p.HealthController == null || !p.HealthController.IsAlive)
+					if (p == null || Spiel.Gleich(p, ich) || p.HealthController == null || !p.HealthController.IsAlive)
 					{
 						continue;
 					}
@@ -896,13 +896,13 @@ namespace Zielhilfe
 					{
 						siehtMich = true;
 					}
-					bool istZiel = (object)p == ziel;
+					bool istZiel = Spiel.Gleich(p, ziel);
 					bool imBlick = Vector3.Angle(kv, p.Position + Vector3.up * 1.2f - kp) <= halb;
 					if (!istZiel && !imBlick && !hatMich)
 					{
 						continue;
 					}
-					// Ziel immer vorn, sonst die naechsten.
+					// Target always first, otherwise the closest ones.
 					float rang = istZiel ? -1f : abstand;
 					for (int j = 0; j < MaxGegner; j++)
 					{
@@ -929,7 +929,7 @@ namespace Zielhilfe
 					continue;
 				}
 				GegnerInfo info = Info(p);
-				bool istZiel = (object)p == ziel;
+				bool istZiel = Spiel.Gleich(p, ziel);
 				if (!istZiel && jetzt - info.Zuletzt < GegnerTakt)
 				{
 					continue;
@@ -951,7 +951,7 @@ namespace Zielhilfe
 			try
 			{
 				EnemyInfo ge = p.AIData?.BotOwner?.Memory?.GoalEnemy;
-				return ge != null && (object)ge.Person == ich && ge.IsVisible;
+				return ge != null && Spiel.Gleich(ge.Person, ich) && ge.IsVisible;
 			}
 			catch
 			{
@@ -1015,7 +1015,7 @@ namespace Zielhilfe
 				s.Append(",\"liegt\":").Append(mc.IsInPronePose ? '1' : '0');
 				s.Append(",\"sprint\":").Append(mc.IsSprintEnabled ? '1' : '0');
 			}
-			// Trefferzonen (Huellen) und Kopfboxen einzeln (Form).
+			// Hit zones (hulls) and head boxes individually (shape).
 			s.Append(",\"zonen\":{");
 			ZoneHuelle(s, p, "Kopf", Trefferzonen.Kopf, true);
 			ZoneHuelle(s, p, "Rumpf", Trefferzonen.Rumpf, false);
@@ -1025,7 +1025,7 @@ namespace Zielhilfe
 			s.Append('}');
 			s.Append(",\"kopfboxen\":{");
 			bool erst = true;
-			Dictionary<EBodyPartColliderType, BodyPartCollider> karte = p.PlayerBones?.BodyPartCollidersDictionary;
+			Il2CppSystem.Collections.Generic.Dictionary<EBodyPartColliderType, BodyPartCollider> karte = p.PlayerBones?.BodyPartCollidersDictionary;
 			EBodyPartColliderType[] boxen = Zielpunkt.AlleKopfboxen;
 			if (karte != null)
 			{
@@ -1057,7 +1057,7 @@ namespace Zielhilfe
 				}
 			}
 			s.Append('}');
-			// Panzerung gegen die eigene Patrone (je Gegner hoechstens 1x je Sekunde gerechnet).
+			// Armor against your own round (computed at most once per second per opponent).
 			if (jetzt - info.DurchZeit >= 1f)
 			{
 				info.DurchZeit = jetzt;
@@ -1114,7 +1114,7 @@ namespace Zielhilfe
 			Zahl(s, b.extents.z, 3).Append(']');
 		}
 
-		// --- KI: wohin will er? ---------------------------------------------
+		// --- AI: where does it want to go? ---------------------------------------------
 		private static void KiEintrag(StringBuilder s, Player p, GegnerInfo info, Player ich)
 		{
 			BotOwner bo = null;
@@ -1140,8 +1140,8 @@ namespace Zielhilfe
 					Str(s, brain.ActiveLayerName() ?? "");
 					Feld(s, ref erst, "knoten");
 					Str(s, brain.GetLastNode() ?? "");
-					BotLogicDecision? ent = brain.LastDecision;
-					if (ent.HasValue)
+					var ent = brain.LastDecision;
+					if (ent != null && ent.HasValue)
 					{
 						Feld(s, ref erst, "entscheidung");
 						Str(s, ent.Value.ToString());
@@ -1156,8 +1156,8 @@ namespace Zielhilfe
 				BotMover mover = bo.Mover;
 				if (mover != null)
 				{
-					Vector3? endziel = mover.TargetPoint;
-					if (endziel.HasValue)
+					var endziel = mover.TargetPoint;
+					if (endziel != null && endziel.HasValue)
 					{
 						Feld(s, ref erst, "endziel");
 						V3(s, endziel.Value, 2);
@@ -1186,7 +1186,7 @@ namespace Zielhilfe
 					s.Append(ge != null ? '1' : '0');
 					if (ge != null)
 					{
-						bool ichBins = (object)ge.Person == ich;
+						bool ichBins = Spiel.Gleich(ge.Person, ich);
 						Feld(s, ref erst, "zielIchBin");
 						s.Append(ichBins ? '1' : '0');
 						Feld(s, ref erst, "siehtZiel");
@@ -1211,9 +1211,9 @@ namespace Zielhilfe
 			s.Append('}');
 		}
 
-		// --- SAIN per Reflexion (keine Bau-Abhaengigkeit) ---------------------
-		// Beleg SAIN.dll: SAIN.Components.BotComponent haengt als Komponente am
-		// BotOwner-Objekt (SAIN selbst: GetComponent<BotComponent>()); Eigenschaften
+		// --- SAIN via reflection (no build dependency) ---------------------
+		// Evidence SAIN.dll: SAIN.Components.BotComponent is attached as a component to the
+		// BotOwner object (SAIN itself: GetComponent<BotComponent>()); properties
 		// Decision (SAINDecisionClass: CurrentCombatDecision, CurrentSquadDecision,
 		// CurrentSelfDecision), EnemyController (SAINEnemyController: GoalEnemy ->
 		// Enemy: EnemyProfileId, IsVisible, InLineOfSight), SAINLayersActive.
@@ -1228,6 +1228,8 @@ namespace Zielhilfe
 			_sainGeprueft = true;
 			try
 			{
+				// 5.0-CHECK: there is no SAIN for 5.0 yet. The bridge stays silent
+				// until there is a version - then re-check names and access.
 				_sainTyp = AccessTools.TypeByName("SAIN.Components.BotComponent");
 				if (_sainTyp == null)
 				{
@@ -1316,11 +1318,11 @@ namespace Zielhilfe
 			}
 			catch
 			{
-				// SAIN-Zustand in diesem Bild nicht lesbar - Eintrag faellt weg.
+				// SAIN state not readable in this frame - the entry is dropped.
 			}
 		}
 
-		// --- Diagnose -------------------------------------------------------
+		// --- Diagnostics -------------------------------------------------------
 		public static string Diagnose()
 		{
 			if (!Einstellungen.KampfAufzeichnung.Value)
@@ -1341,7 +1343,7 @@ namespace Zielhilfe
 			}
 		}
 
-		// --- JSON-Werkzeuge ohne Speicheranforderung ------------------------
+		// --- JSON tools without memory allocation ------------------------
 		private static void Feld(StringBuilder s, ref bool erst, string name)
 		{
 			if (!erst)
@@ -1394,7 +1396,7 @@ namespace Zielhilfe
 
 		private static readonly long[] _zehner = { 1, 10, 100, 1000, 10000, 100000, 1000000 };
 
-		/// <summary>Festkomma-Zahl mit Punkt, ohne ToString (keine Speicheranforderung).</summary>
+		/// <summary>Fixed-point number with a dot, without ToString (no memory allocation).</summary>
 		internal static StringBuilder Zahl(StringBuilder s, float v, int stellen)
 		{
 			if (float.IsNaN(v) || float.IsInfinity(v))
@@ -1419,7 +1421,7 @@ namespace Zielhilfe
 			if (stellen > 0 && nach != 0)
 			{
 				s.Append('.');
-				// fuehrende Nullen der Nachkommastellen, nachfolgende Nullen weglassen
+				// leading zeros of the decimal places, omit trailing zeros
 				long teiler = f / 10;
 				while (nach != 0 && teiler > 0)
 				{

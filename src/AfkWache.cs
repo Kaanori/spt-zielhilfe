@@ -1,64 +1,64 @@
 // ---------------------------------------------------------------
-//  "7 AFK Guard" (ab 1.4.0) - die Notfall-Pause ("kurz aufs Klo").
+//  "7 AFK Guard" (since 1.4.0) - the emergency pause ("quick bathroom break").
 //
-//  Eine Taste (Standard Pause/Untbr) schaltet die Wache ein und wieder aus.
-//  Solange sie laeuft, bleibt der Spieler stehen, wo er ist (die Wache
-//  bewegt ihn nicht), und verteidigt sich selbst:
+//  One key (default Pause/Break) switches the guard on and off again.
+//  While it is running, the player stays where they are (the guard
+//  does not move them) and defends themselves:
 //
-//    a) wer mich TRIFFT (BodyPartCollider.ApplyHit, TrefferAbgriff) oder
-//       knapp an mir VORBEISCHIESST (Kugelstart InitiateShot, KugelAbgriff:
-//       Flugbahn geht naeher als 1,2 m am Brustkorb vorbei), gilt eine
-//       Zeit lang als Angreifer - egal ob feindlich eingestuft oder in
-//       "3 Exclusions" ausgenommen; er hat ja geschossen,
-//    b) jeder feindliche, lebende Bot innerhalb der Reichweite (25 m) mit
-//       freier Schussbahn - feindlich nach derselben Spiellogik wie die
-//       Zielhilfe (Spielzugriff.IstFeind) und mit den Ausnahmen aus "3".
+//    a) whoever HITS me (BodyPartCollider.ApplyHit, TrefferAbgriff) or
+//       shoots CLOSELY PAST me (bullet spawn InitiateShot, KugelAbgriff:
+//       trajectory passes within 1.2 m of the chest) counts as an
+//       attacker for a while - no matter whether classed as hostile or
+//       excluded in "3 Exclusions"; after all, they did shoot,
+//    b) every hostile, living bot within range (25 m) with a
+//       clear line of fire - hostile by the same game logic as the
+//       aim assist (Spielzugriff.IstFeind) and with the exclusions from "3".
 //
-//  Vorrang: Angreifer vor allen anderen, innerhalb einer Gruppe der naechste.
-//  Das Ziel ist KLEBRIG (ab 1.4.1, AfkVorrang): es bleibt, solange es lebt und
-//  (Angreifer oder in Reichweite) ist; ein Angreifer wird nie gegen einen
-//  Nicht-Angreifer getauscht. Verloren gilt es erst, wenn die Schussbahn
-//  laenger als "Keep target while hidden" zu ist. Gewechselt wird nur, wenn
-//  ein NEUER Angreifer auftaucht (waehrend das Ziel keiner ist) oder ein
-//  anderes in der gleichen Gruppe viel naeher ist (unter der halben Entfernung).
+//  Priority: attackers before all others, within a group the closest one.
+//  The target is STICKY (since 1.4.1, AfkVorrang): it stays as long as it lives and
+//  (is an attacker or is in range); an attacker is never swapped for a
+//  non-attacker. It only counts as lost once the line of fire has been
+//  blocked for longer than "Keep target while hidden". It only switches when
+//  a NEW attacker shows up (while the target is not one) or another
+//  one in the same group is much closer (less than half the distance).
 //
-//  Zielen: derselbe Punkt wie bei der Zielhilfe (MainPlugin.PunktWaehlen:
-//  Zone nach Panzerung bzw. freie Kopfbox, dann Zielpunkt.MitVorhalt mit
-//  Vorhalt und Kugelfall fuer die SCHUSSLINIE). Gedreht wird ueber
-//  Player.Rotation wie im alten Festhalte-Modus, aber gedeckelt (Grad/s).
-//  Gemessen wird an der echten Schusslinie (Rueckstoss.Schusslinie, nach
-//  AdjustShotVectors) - der Unterschied Waffe/Blick (Huefte, Nullung,
-//  Rueckstoss) wird geglaettet herausgerechnet.
+//  Aiming: the same point as with the aim assist (MainPlugin.PunktWaehlen:
+//  zone by armor or a clear head box, then Zielpunkt.MitVorhalt with
+//  lead and bullet drop for the LINE OF FIRE). Turning is done via
+//  Player.Rotation as in the old hold mode, but capped (deg/s).
+//  Measurement uses the real line of fire (Rueckstoss.Schusslinie, after
+//  AdjustShotVectors) - the difference between weapon and view (hip, zeroing,
+//  recoil) is smoothed and compensated out.
 //
-//  Schiessen: Player.FirearmController.SetTriggerPressed - derselbe Aufruf,
-//  den die eigene Maustaste ausloest (FirearmHandsInputTranslator,
-//  ECommand.ToggleShooting/EndShooting). Vollautomatisch in Feuerstoessen,
-//  sonst Einzelschuesse (Feuerstoss). Nur, wenn die Schusslinie nah genug
-//  am Punkt liegt. Leeres Magazin: Nachladen ueber genau den Weg der
-//  R-Taste (FirearmHandsInputTranslator.Reload), sonst Hinweis.
+//  Firing: Player.FirearmController.SetTriggerPressed - the same call
+//  that your own mouse button triggers (FirearmHandsInputTranslator,
+//  ECommand.ToggleShooting/EndShooting). Full auto in bursts,
+//  otherwise single shots (Feuerstoss). Only when the line of fire is close
+//  enough to the point. Empty magazine: reload via exactly the path of the
+//  R key (FirearmHandsInputTranslator.Reload), otherwise a notice.
 //
-//  Der Abzug wird losgelassen beim Ausschalten, ohne Ziel, bei Tod,
-//  Raid-Ende, Pause (Zeit steht) und sobald ein Menue/Inventar offen ist.
-//  Tod und Raid-Ende schalten die Wache ganz aus.
+//  The trigger is released on switching off, without a target, on death,
+//  raid end, pause (time stands still) and as soon as a menu/inventory is open.
+//  Death and raid end switch the guard off completely.
 //
-//  Freie Schussbahn (ab 1.4.3, Raid 08.11.: 86 von 121 Schuessen trafen
-//  zuerst ein Hindernis, nur 5 davon danach das Ziel):
-//    - geprueft wird die FLUGBAHN, nicht der gerade Strahl zum Punkt: bis zum
-//      Vorhaltpunkt (punkt + Vorhalt) und mit dem Bogen, den die Kugel ueber
-//      der Geraden fliegt (Fallausgleich, AfkBahn). Vorher lag der Vorhalt
-//      (bis 1,5 m auf 230 m) ausserhalb der Pruefung - die Kugel flog in die
-//      Strassenbahn, an der der Pruefstrahl 0,7-1,4 m vorbeiging;
-//    - nur Durchsichtiges zaehlt als frei (Durchschuss.Durchlaessig mit
-//      nurDurchsichtig): Autos, Muelltonnen, Holzwaende nicht mehr;
-//    - ab 1.4.7 zusaetzlich: das Ziel muss fuer das AUGE sichtbar sein
-//      (Zielpunkt.Sichtlinie im Normalaufruf, Durchschuss.NurOptisch) - "Der
-//      Aim Assist soll nicht durch verdeckte Hindernisse schiessen". Plane,
-//      Stoff, Karton verdecken also auch, wenn die Kugel durchkaeme;
-//    - die Feuerfreigabe ist wirklich "Aim tolerance (cm)" am Ziel - die alte
-//      Untergrenze 0,05 Grad machte daraus auf 240 m 21 cm.
+//  Clear line of fire (since 1.4.3, raid 08.11.: 86 of 121 shots hit
+//  an obstacle first, only 5 of those then hit the target):
+//    - the TRAJECTORY is checked, not the straight ray to the point: up to the
+//      lead point (point + lead) and with the arc the bullet flies above
+//      the straight line (drop compensation, AfkBahn). Previously the lead
+//      (up to 1.5 m at 230 m) was outside the check - the bullet flew into the
+//      tram that the test ray passed by 0.7-1.4 m;
+//    - only see-through things count as clear (Durchschuss.Durchlaessig with
+//      nurDurchsichtig): cars, trash cans, wooden walls no longer do;
+//    - since 1.4.7 additionally: the target must be visible to the EYE
+//      (Zielpunkt.Sichtlinie in the normal call, Durchschuss.NurOptisch) - "The
+//      aim assist should not shoot through covering obstacles". So tarp,
+//      cloth, cardboard also block, even if the bullet would get through;
+//    - the fire release really is "Aim tolerance (cm)" at the target - the old
+//      lower limit of 0.05 degrees turned that into 21 cm at 240 m.
 //
-//  Die reine Logik (Vorrang, Feuerstoss, Flugbahn) haengt nicht an Unity - der
-//  Offline-Test (Zielhilfe-QuickSetupTest/) ruft sie per Reflexion auf.
+//  The pure logic (priority, burst, trajectory) does not depend on Unity - the
+//  offline test (Zielhilfe-QuickSetupTest/) calls it via reflection.
 // ---------------------------------------------------------------
 using System;
 using System.Collections.Generic;
@@ -161,22 +161,22 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Zielwahl der AFK-Wache, ohne Unity (Offline-Test): nur freie Kandidaten
-	/// kommen als NEUES Ziel in Frage, Angreifer vor allen anderen, innerhalb der
-	/// Gruppe der naechste. Das bisherige Ziel ist klebrig:
-	///   - es bleibt, solange es frei ist ODER (aktuellGehalten) noch nicht lange
-	///     genug verdeckt war;
-	///   - ein Nicht-Angreifer weicht einem NEUEN Angreifer; ein Angreifer weicht
-	///     nie einem Nicht-Angreifer;
-	///   - innerhalb der gleichen Gruppe wird nur gewechselt, wenn der beste
-	///     Kandidat naeher als wechselAnteil x Entfernung des bisherigen ist.
+	/// Target selection of the AFK guard, without Unity (offline test): only clear candidates
+	/// qualify as a NEW target, attackers before all others, within the
+	/// group the closest one. The previous target is sticky:
+	///   - it stays as long as it is clear OR (aktuellGehalten) has not yet been
+	///     covered for long enough;
+	///   - a non-attacker gives way to a NEW attacker; an attacker never
+	///     gives way to a non-attacker;
+	///   - within the same group it only switches if the best
+	///     candidate is closer than wechselAnteil x distance of the previous one.
 	/// </summary>
 	internal static class AfkVorrang
 	{
-		/// <param name="aktuell">Index des bisherigen Ziels oder -1 (es darf frei[aktuell] == false sein).</param>
-		/// <param name="wechselAnteil">z. B. 0,5: erst unter der halben Entfernung wird getauscht.</param>
-		/// <param name="aktuellGehalten">Das bisherige Ziel ist zwar nicht frei, aber noch innerhalb der Haltezeit.</param>
-		/// <returns>Index des Ziels oder -1.</returns>
+		/// <param name="aktuell">Index of the previous target or -1 (frei[aktuell] == false is allowed).</param>
+		/// <param name="wechselAnteil">e.g. 0.5: only swapped below half the distance.</param>
+		/// <param name="aktuellGehalten">The previous target is not clear, but still within the hold time.</param>
+		/// <returns>Index of the target or -1.</returns>
 		internal static int Waehle(bool[] angreifer, float[] abstand, bool[] frei, int anzahl, int aktuell, float wechselAnteil, bool aktuellGehalten)
 		{
 			int best = -1;
@@ -202,12 +202,12 @@ namespace Zielhilfe
 				}
 				if (!angreifer[aktuell] && angreifer[best])
 				{
-					// Neuer Angreifer: der geht vor.
+					// New attacker: takes precedence.
 					return best;
 				}
 				if (angreifer[aktuell] == angreifer[best] && abstand[best] < wechselAnteil * abstand[aktuell])
 				{
-					// Gleiche Gruppe, aber der andere ist viel naeher.
+					// Same group, but the other one is much closer.
 					return best;
 				}
 				return aktuell;
@@ -217,12 +217,12 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Abzug im Takt, ohne Unity (Offline-Test). Je Bild ein Schritt; liefert,
-	/// ob der Abzug jetzt gedrueckt sein soll.
-	///   Vollauto: druecken, wenn bereit und die Pause um ist; halten bis
-	///             Stosslaenge erreicht oder abgebrochen wird.
-	///   Sonst:    kurz druecken (EinzelDruck), dann mindestens die Pause
-	///             loslassen - jede neue Betaetigung ist ein Schuss.
+	/// Timed trigger, without Unity (offline test). One step per frame; returns
+	/// whether the trigger should be pressed now.
+	///   Full auto: press when ready and the pause is over; hold until
+	///             the burst length is reached or it is aborted.
+	///   Otherwise: press briefly (EinzelDruck), then release for at least the
+	///             pause - every new actuation is one shot.
 	/// </summary>
 	internal sealed class Feuerstoss
 	{
@@ -240,7 +240,7 @@ namespace Zielhilfe
 			Zeit = 999f;
 		}
 
-		/// <summary>Von aussen losgelassen (Ziel weg, Menue ...): die Pause zaehlt ab jetzt.</summary>
+		/// <summary>Released from outside (target gone, menu ...): the pause counts from now.</summary>
 		internal void Losgelassen()
 		{
 			if (Gedrueckt)
@@ -250,8 +250,8 @@ namespace Zielhilfe
 			}
 		}
 
-		/// <param name="bereit">Schusslinie im Toleranzbereich, Waffe bereit, Munition da.</param>
-		/// <param name="abbrechen">Ziel weg, Waffe nicht bereit oder Schusslinie weit daneben.</param>
+		/// <param name="bereit">Line of fire within tolerance, weapon ready, ammo available.</param>
+		/// <param name="abbrechen">Target gone, weapon not ready or line of fire far off.</param>
 		internal bool Schritt(float dt, bool bereit, bool abbrechen, bool vollauto, float stoss, float pause)
 		{
 			Zeit += Math.Max(0f, dt);
@@ -275,19 +275,19 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Flugbahn der Kugel fuer die Freipruefung, ohne Physik (Offline-Test).
-	/// Die Waffe zeigt auf soll = ende + fall nach oben (Zielpunkt.MitVorhalt im
-	/// Soft-Aim-Sinn: die Schusslinie traegt den ganzen Fall). Die Kugel faellt
-	/// unter dieser Linie etwa quadratisch und kommt bei ende an; gegenueber der
-	/// Geraden start -> ende liegt sie beim Anteil s um fall * (s - s^2) hoeher
-	/// (in der Mitte fall/4). Ein gerader Strahl zu ende verfehlt also den Bogen,
-	/// ein Strahl zu soll den Abstieg am Ende - geprueft wird ein Linienzug.
+	/// Bullet trajectory for the clearance check, without physics (offline test).
+	/// The weapon points at soll = ende + fall upwards (Zielpunkt.MitVorhalt in the
+	/// Soft Aim sense: the line of fire carries the whole drop). The bullet falls
+	/// roughly quadratically below this line and arrives at ende; compared to the
+	/// straight line start -> ende it is higher by fall * (s - s^2) at fraction s
+	/// (fall/4 in the middle). So a straight ray to ende misses the arc,
+	/// a ray to soll misses the descent at the end - a polyline is checked.
 	/// </summary>
 	internal static class AfkBahn
 	{
 		internal const int Stuetzen = 5;
 
-		/// <summary>Fuellt punkte[0..Stuetzen-1]: start, Bogen bei 1/4, 1/2, 3/4, ende.</summary>
+		/// <summary>Fills punkte[0..Stuetzen-1]: start, arc at 1/4, 1/2, 3/4, end.</summary>
 		internal static void Punkte(Vector3 start, Vector3 ende, float fall, Vector3[] punkte)
 		{
 			Vector3 weg = ende - start;
@@ -303,8 +303,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Feuerfreigabe in Grad: tolCm am Ziel, ohne die alte Untergrenze von
-		/// 0,05 Grad (die ab 115 m mehr als die eingestellten 10 cm zuliess).
+		/// Fire release in degrees: tolCm at the target, without the old lower limit of
+		/// 0.05 degrees (which allowed more than the configured 10 cm from 115 m on).
 		/// </summary>
 		internal static float ToleranzGrad(float tolCm, float entfernung)
 		{
@@ -314,19 +314,21 @@ namespace Zielhilfe
 
 	internal sealed class AfkWache : MonoBehaviour
 	{
-		/// <summary>Laeuft die Wache? Die normale Zielhilfe ruht dann (MainPlugin.Update, MausEingabe).</summary>
+		public AfkWache(IntPtr pointer) : base(pointer) { }
+
+		/// <summary>Is the guard running? The normal aim assist then rests (MainPlugin.Update, MausEingabe).</summary>
 		public static bool Aktiv;
 
-		// Angreifer -> Zeitpunkt des letzten Treffers/Beinahetreffers (Time.time).
+		// Attacker -> time of the last hit/near miss (Time.time).
 		private static readonly Dictionary<Player, float> _angreifer = new Dictionary<Player, float>();
 
-		// Fuer das Protokoll: wer schon gemeldet wurde (nicht bei jeder Kugel).
+		// For the log: who has already been reported (not on every bullet).
 		private static readonly HashSet<Player> _gemeldet = new HashSet<Player>();
 
 		private const float Beinahe = 1.2f;
 
-		// Tausch innerhalb einer Gruppe (beide Angreifer / beide nicht) erst, wenn der
-		// andere unter dieser Entfernung relativ zum jetzigen Ziel liegt.
+		// Swap within a group (both attackers / both not) only when the
+		// other one is below this distance relative to the current target.
 		private const float WechselAnteil = 0.5f;
 
 		private readonly Feuerstoss _stoss = new Feuerstoss();
@@ -375,20 +377,20 @@ namespace Zielhilfe
 
 		private float _naechsteSperrMeldung;
 
-		// ---- Eingaenge aus den Harmony-Abgriffen ---------------------------
+		// ---- Inputs from the Harmony taps ---------------------------
 
-		/// <summary>TrefferAbgriff: ich wurde getroffen. Gilt auch bei ausgeschalteter Wache.</summary>
+		/// <summary>TrefferAbgriff: I was hit. Also applies while the guard is switched off.</summary>
 		public static void Getroffen(Player schuetze)
 		{
 			Merke(schuetze, "hit you");
 		}
 
-		/// <summary>KugelAbgriff: eine fremde Kugel startet - geht sie knapp an mir vorbei?</summary>
+		/// <summary>KugelAbgriff: a foreign bullet spawns - does it pass close by me?</summary>
 		public static void FremdeKugel(Player.FirearmController fc, Vector3 start, Vector3 richtung)
 		{
 			Player ich = Spielzugriff.Ich;
 			Player schuetze = fc?._player;
-			if (ich == null || schuetze == null || (object)schuetze == ich || richtung.sqrMagnitude < 0.0001f)
+			if (ich == null || schuetze == null || Spiel.Gleich(schuetze, ich) || richtung.sqrMagnitude < 0.0001f)
 			{
 				return;
 			}
@@ -408,7 +410,7 @@ namespace Zielhilfe
 		private static void Merke(Player schuetze, string was)
 		{
 			Player ich = Spielzugriff.Ich;
-			if (schuetze == null || ich == null || (object)schuetze == ich)
+			if (schuetze == null || ich == null || Spiel.Gleich(schuetze, ich))
 			{
 				return;
 			}
@@ -425,7 +427,7 @@ namespace Zielhilfe
 			return _angreifer.TryGetValue(p, out float t) && Time.time - t <= AfkEinstellungen.Merken.Value;
 		}
 
-		// ---- Ablauf ---------------------------------------------------------
+		// ---- Flow ---------------------------------------------------------
 
 		private void Update()
 		{
@@ -479,7 +481,7 @@ namespace Zielhilfe
 				}
 				if (Time.deltaTime <= 0f || !KampfBildschirm())
 				{
-					// Spiel angehalten oder Inventar/Menue offen: nichts tun, aber an bleiben.
+					// Game paused or inventory/menu open: do nothing, but stay on.
 					Loslassen();
 					Status("paused (menu open)");
 					return;
@@ -548,9 +550,9 @@ namespace Zielhilfe
 				Zustand("no firearm in hands");
 				return;
 			}
-			if (_abzugAn != null && (object)_abzugAn != fc)
+			if (_abzugAn != null && !Spiel.Gleich(_abzugAn, fc))
 			{
-				// Waffe gewechselt: den alten Abzug sicher loslassen.
+				// Weapon switched: safely release the old trigger.
 				Loslassen();
 			}
 			bool bereit = SoftAim.WaffeBereit(ich, out string grund);
@@ -581,7 +583,7 @@ namespace Zielhilfe
 			{
 				_naechsteAuswahl = Time.time + 0.2f;
 				Player neu = Auswaehlen(ich, kamera);
-				if ((object)neu != _ziel)
+				if (!Spiel.Gleich(neu, _ziel))
 				{
 					_versatzHat = _versatzHat && neu != null;
 					_verlust.Zuruecksetzen();
@@ -605,17 +607,17 @@ namespace Zielhilfe
 				return;
 			}
 
-			// Punkt auf dem Ziel: dieselbe Wahl wie die Zielhilfe. Waehrend eines
-			// Feuerstosses bleibt die Zonenwahl (Kopf/Brust) stehen - der Stoss geht
-			// auf denselben Punkt.
+			// Point on the target: the same choice as the aim assist. During a
+			// burst the zone choice (head/chest) stays fixed - the burst goes
+			// to the same point.
 			ZonenRuhe.Instanz.Gesperrt = _stoss.Gedrueckt;
 			Vector3 punkt = Zielpunkt.Fuer(_ziel);
 			MainPlugin.PunktWaehlen(ich, _ziel, kamera, Einstellungen.ZoneNachPanzerung.Value, ref punkt, out _);
 			Vector3 start = Zielpunkt.SichtStart(ich, kamera);
-			// Soft-Aim-Bedeutung: die SCHUSSLINIE liegt auf dem Punkt, also
-			// traegt der Punkt den ganzen Kugelfall (siehe MainPlugin.Update).
-			// Vorhalt und Fall VOR der Freipruefung - geprueft wird, wo die Kugel
-			// wirklich fliegt (AfkBahn), nicht der Strahl zum Punkt ohne Vorhalt.
+			// Soft Aim meaning: the LINE OF FIRE is on the point, so
+			// the point carries the whole bullet drop (see MainPlugin.Update).
+			// Lead and drop BEFORE the clearance check - what is checked is where the bullet
+			// really flies (AfkBahn), not the ray to the point without lead.
 			Rueckstoss.AktiverAnteil = 1f;
 			Vector3 soll = Zielpunkt.MitVorhalt(ich, _ziel, punkt);
 			float fall = Mathf.Max(0f, Zielpunkt.VorhaltFall);
@@ -629,13 +631,13 @@ namespace Zielhilfe
 					punkt = rumpf;
 					soll = rumpf + vorhalt + Vector3.up * fall;
 					frei = true;
-					// Kopf ist zu: ab jetzt Brust halten, bis der Kopf wieder eine
-					// Weile frei ist - nicht bildweise zwischen beiden springen.
+					// Head is blocked: from now on hold the chest until the head has been
+					// clear again for a while - do not jump between the two frame by frame.
 					ZonenRuhe.Instanz.Erzwinge(_ziel, Time.time);
 				}
 			}
-			// Kurz verdeckt (Bot geht hinter eine Kante): das Ziel bleibt bis
-			// "Keep target while hidden" erhalten, der Abzug ist solange los.
+			// Briefly covered (bot goes behind an edge): the target is kept for up to
+			// "Keep target while hidden", the trigger is released meanwhile.
 			bool gehalten = _verlust.Schritt(dt, frei, AfkEinstellungen.Haltezeit.Value);
 			if (!frei)
 			{
@@ -670,7 +672,7 @@ namespace Zielhilfe
 			float entfernung = Mathf.Max(0.5f, Vector3.Distance(start, soll));
 			float tolGrad = AfkBahn.ToleranzGrad(AfkEinstellungen.Toleranz.Value, entfernung);
 			float abbruchGrad = Mathf.Max(3f * tolGrad, 1.5f);
-			// Feuerstoss-Modus (burst/doublet) wie Vollauto halten - das Spiel bricht den Stoss selbst ab.
+			// Hold burst fire mode (burst/doublet) like full auto - the game ends the burst itself.
 			Weapon.EFireMode modus = w.SelectedFireMode;
 			bool vollauto = modus == Weapon.EFireMode.fullauto || modus == Weapon.EFireMode.burst || modus == Weapon.EFireMode.doublet;
 			bool druecken = _stoss.Schritt(dt, bereit && !leer && fehler <= tolGrad, !bereit || leer || fehler > abbruchGrad,
@@ -680,10 +682,10 @@ namespace Zielhilfe
 				+ (druecken ? " - FIRING" : "") + (leer ? " - EMPTY" : ""));
 		}
 
-		/// <summary>Alle Kandidaten bewerten und nach AfkVorrang waehlen.</summary>
+		/// <summary>Rate all candidates and choose by AfkVorrang.</summary>
 		private Player Auswaehlen(Player ich, Camera kamera)
 		{
-			List<Player> alle = Spielzugriff.Welt?.AllAlivePlayersList;
+			Il2CppSystem.Collections.Generic.List<Player> alle = Spielzugriff.Welt?.AllAlivePlayersList;
 			_kandidaten.Clear();
 			if (alle == null)
 			{
@@ -696,12 +698,12 @@ namespace Zielhilfe
 			int aktuell = -1;
 			foreach (Player p in alle)
 			{
-				if (p == null || (object)p == ich || p.HealthController == null || !p.HealthController.IsAlive)
+				if (p == null || Spiel.Gleich(p, ich) || p.HealthController == null || !p.HealthController.IsAlive)
 				{
 					continue;
 				}
 				bool angreifer = IstAngreifer(p);
-				bool istZiel = (object)p == _ziel;
+				bool istZiel = Spiel.Gleich(p, _ziel);
 				float d = Vector3.Distance(ich.Position, p.Position);
 				if (angreifer)
 				{
@@ -712,8 +714,8 @@ namespace Zielhilfe
 				}
 				else
 				{
-					// Das bisherige Ziel darf etwas ueber die Reichweite hinaus laufen,
-					// sonst fliegt es an der Grenze bildweise raus und rein.
+					// The previous target may move somewhat beyond the range,
+					// otherwise it drops out and back in frame by frame at the limit.
 					if (d > (istZiel ? nah * 1.1f : nah) || !Spielzugriff.IstFeind(p, ich))
 					{
 						continue;
@@ -725,16 +727,16 @@ namespace Zielhilfe
 						continue;
 					}
 				}
-				// Nur Durchsichtiges zaehlt als frei (wie in Schritt) - ein Bot hinter
-				// einem Auto ist kein Kandidat. Vorhalt/Bogen prueft erst Schritt.
-				// Ab 1.4.7 dazu: fuer das Auge sichtbar (Sichtbar).
+				// Only see-through things count as clear (as in Schritt) - a bot behind
+				// a car is not a candidate. Lead/arc are only checked by Schritt.
+				// Since 1.4.7 also: visible to the eye (Sichtbar).
 				Vector3 fuer = Zielpunkt.Fuer(p), koerper = Zielpunkt.Koerper(p);
 				bool frei = (Zielpunkt.Sichtlinie(start, fuer, p, out _, out _, out _, true) && Sichtbar(start, fuer, p, out _))
 					|| (Zielpunkt.Sichtlinie(start, koerper, p, out _, out _, out _, true) && Sichtbar(start, koerper, p, out _));
 				if (!frei && istZiel && _verlust.Verloren <= 0f)
 				{
-					// Die Schusslinie zum Ziel war im letzten Bild frei (Schritt prueft
-					// den echten Zielpunkt) - ein einzelner Fehlwurf zaehlt nicht.
+					// The line of fire to the target was clear in the last frame (Schritt checks
+					// the real aim point) - a single miss does not count.
 					frei = true;
 				}
 				if (!frei && !(istZiel && gehalten))
@@ -762,9 +764,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Ab 1.4.7: Punkt fuer das Auge sichtbar? Normalaufruf von Sichtlinie =
-		/// dieselbe optische Regel wie Zielen/Zonenwahl (Laub, Milchglas, Plane
-		/// verdeckt). Mit "Only visible targets" aus immer wahr (altes Verhalten).
+		/// Since 1.4.7: is the point visible to the eye? Normal call of Sichtlinie =
+		/// the same optical rule as aiming/zone choice (foliage, frosted glass, tarp
+		/// block). With "Only visible targets" off always true (old behavior).
 		/// </summary>
 		private static bool Sichtbar(Vector3 start, Vector3 punkt, Player ziel, out string grund)
 		{
@@ -781,7 +783,7 @@ namespace Zielhilfe
 			return false;
 		}
 
-		/// <summary>Erst sichtbar (Auge), dann freie Flugbahn (Kugel) bis Punkt + Vorhalt.</summary>
+		/// <summary>First visible (eye), then clear trajectory (bullet) up to point + lead.</summary>
 		private bool SichtbarUndBahnFrei(Vector3 start, Vector3 punkt, Vector3 vorhalt, float fall, Player ziel, out string grund)
 		{
 			if (!Sichtbar(start, punkt, ziel, out grund))
@@ -797,8 +799,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Freie Flugbahn von start bis ende (Punkt + Vorhalt) mit dem Bogen ueber
-		/// der Geraden (AfkBahn); nur Durchsichtiges zaehlt als frei.
+		/// Clear trajectory from start to ende (point + lead) with the arc above
+		/// the straight line (AfkBahn); only see-through things count as clear.
 		/// </summary>
 		private bool BahnFrei(Vector3 start, Vector3 ende, float fall, Player ziel, out string grund)
 		{
@@ -817,11 +819,11 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Dreht die Blickrichtung so, dass die SCHUSSLINIE auf soll zeigt.
-		/// Der Versatz Waffe gegen Blick (Huefte, Nullung, Rueckstoss) wird
-		/// geglaettet abgezogen - gedreht wird der Blick, nicht die Waffe; so
-		/// schwingt die Regelung nicht mit dem Nachlaufen der Waffe. Liefert
-		/// den Fehler der Schusslinie VOR dieser Drehung in Grad.
+		/// Turns the view direction so that the LINE OF FIRE points at soll.
+		/// The offset of weapon versus view (hip, zeroing, recoil) is
+		/// subtracted smoothed - the view is turned, not the weapon; this way
+		/// the control loop does not oscillate with the weapon lagging behind. Returns
+		/// the error of the line of fire BEFORE this turn in degrees.
 		/// </summary>
 		private float Zielen(Player ich, Camera kamera, Vector3 soll, float dt)
 		{
@@ -851,8 +853,8 @@ namespace Zielhilfe
 			}
 			else if (_letzteRate < 90f)
 			{
-				// Nur bei ruhigem Blick nachfuehren: beim schnellen Schwenk laeuft
-				// die Waffe hinterher, das ist kein bleibender Versatz.
+				// Only correct while the view is calm: during a fast swing the
+				// weapon lags behind, that is not a lasting offset.
 				_versatz = Vector2.Lerp(_versatz, ist, 1f - Mathf.Exp(-dt / 0.15f));
 			}
 			_versatz.x = Mathf.Clamp(_versatz.x, -15f, 15f);
@@ -878,7 +880,7 @@ namespace Zielhilfe
 				Loslassen();
 				return;
 			}
-			if ((object)_abzugAn == fc)
+			if (Spiel.Gleich(_abzugAn, fc))
 			{
 				return;
 			}
@@ -886,7 +888,7 @@ namespace Zielhilfe
 			_abzugAn = fc;
 		}
 
-		/// <summary>Abzug loslassen, falls die Wache ihn gedrueckt hat. Immer sicher aufrufbar.</summary>
+		/// <summary>Release the trigger if the guard has pressed it. Always safe to call.</summary>
 		private void Loslassen()
 		{
 			_stoss.Losgelassen();
@@ -900,7 +902,7 @@ namespace Zielhilfe
 			}
 			catch
 			{
-				// Controller schon zerstoert (Waffenwechsel, Tod) - dann gibt es nichts mehr zu druecken.
+				// Controller already destroyed (weapon switch, death) - then there is nothing left to press.
 			}
 			_abzugAn = null;
 		}
@@ -925,10 +927,10 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Kein Schuss mehr in der Waffe? Mit Lager: das Lager ist leer und die
-		/// Waffe ruht (Idling). Mitten im Feuern/Repetieren ist das Lager kurz leer
-		/// (Huelse raus, naechste Patrone kommt) - dann zaehlt nur das Magazin.
-		/// Ohne Lager (Trommel): das Magazin.
+		/// No shot left in the weapon? With a chamber: the chamber is empty and the
+		/// weapon is at rest (Idling). In the middle of firing/cycling the chamber is briefly empty
+		/// (casing out, next round coming) - then only the magazine counts.
+		/// Without a chamber (cylinder): the magazine.
 		/// </summary>
 		private static bool Leer(Weapon w, Player.FirearmController fc)
 		{
@@ -945,15 +947,15 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Nachladen ueber denselben Weg wie die R-Taste. Laeuft schon eine
-		/// Operation (z. B. das Nachladen selbst), wird gewartet. Bleibt die Waffe
-		/// nach zwei Versuchen leer, gibt es nichts mehr zum Laden.
+		/// Reload via the same path as the R key. If an operation is already
+		/// running (e.g. the reload itself), it waits. If the weapon stays
+		/// empty after two attempts, there is nothing left to load.
 		/// </summary>
 		private void Nachladen(Player ich, Player.FirearmController fc)
 		{
 			if (!(fc.CurrentOperation is Player.FirearmController.Idling))
 			{
-				// Laeuft schon etwas (meist das Nachladen selbst) - abwarten.
+				// Something is already running (usually the reload itself) - wait.
 				return;
 			}
 			if (!AfkEinstellungen.Nachladen.Value)
@@ -969,7 +971,7 @@ namespace Zielhilfe
 			if (_nachladeVersuche > 2)
 			{
 				Zustand("out of ammo");
-				// Weiter selten probieren - vielleicht legt der Spieler etwas nach.
+				// Keep trying now and then - maybe the player adds something.
 				_naechstesNachladen = Time.time + 15f;
 				return;
 			}
@@ -1004,9 +1006,9 @@ namespace Zielhilfe
 			}
 		}
 
-		// ---- Anzeige --------------------------------------------------------
+		// ---- Display --------------------------------------------------------
 
-		/// <summary>Meldung, die den Spieler braucht - nur beim Wechsel einmal.</summary>
+		/// <summary>Message that needs the player - only once per change.</summary>
 		private void Zustand(string z)
 		{
 			if (z == _zustand)
@@ -1045,7 +1047,7 @@ namespace Zielhilfe
 			}
 			catch
 			{
-				// Ohne Benachrichtigung geht es auch - die Zeile oben und das Protokoll bleiben.
+				// It works without a notification too - the line above and the log remain.
 			}
 		}
 

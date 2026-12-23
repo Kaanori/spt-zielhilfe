@@ -1,22 +1,23 @@
 // ---------------------------------------------------------------
-//  Zielhilfe - eigene Zielhilfe, unabhaengig vom Cheat-Menue.
+//  Zielhilfe - own aim assist, independent of the cheat menu.
 //
-//  HERKUNFT DIESER DATEI (12.09.2026):
-//  Der urspruengliche Quelltext lag im alten Home und ging beim
-//  Wechsel auf CachyOS verloren. Wiederhergestellt wurde er durch
-//  DEKOMPILIEREN der laufenden Zielhilfe.dll (Stand 05.09.2026).
-//  Damit ist er garantiert das, was auch wirklich lief - die
-//  urspruenglichen Kommentare sind dabei aber verloren gegangen.
-//  Die Erklaerungstexte zu allen Reglern stehen weiterhin drin:
-//  sie sind Teil der ConfigDescription und ueberleben das
-//  Dekompilieren.
+//  ORIGIN OF THIS FILE (12.09.2026):
+//  The original source was in the old home directory and was lost in the
+//  switch to CachyOS. It was restored by
+//  DECOMPILING the running Zielhilfe.dll (as of 05.09.2026).
+//  So it is guaranteed to be what actually ran - the
+//  original comments, however, were lost in the process.
+//  The explanatory texts for all controls are still in there:
+//  they are part of the ConfigDescription and survive
+//  decompilation.
 // ---------------------------------------------------------------
+using BepInEx.Unity.IL2CPP;
+using SPTushonka.Reflection.Patching;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.Serialization;
 using System.Runtime.Versioning;
 using BepInEx;
 using BepInEx.Configuration;
@@ -25,6 +26,9 @@ using EFT;
 using EFT.Ballistics;
 using EFT.InventoryLogic;
 using HarmonyLib;
+using Il2CppInterop.Runtime.Injection;
+using Il2CppInterop.Runtime.InteropTypes;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 namespace Zielhilfe
 {
@@ -35,19 +39,19 @@ namespace Zielhilfe
 		Always
 	}
 	/// <summary>
-	/// Welche Art von Hilfe laeuft.
+	/// Which kind of assist is running.
 	///
-	/// SoftaimMaus = echtes Soft Aim: die Hilfe dreht NIE von selbst. Sie biegt
-	/// nur die eigene Mausbewegung ein Stueck Richtung Ziel, solange der
-	/// Treffpunkt der Waffe nahe genug an der Trefferzone liegt. Ohne
-	/// Mausbewegung passiert nichts.
-	/// AltesSoftaim = der bisherige Modus "Softaim statt Festhalten": jedes Bild
-	/// eine gedeckelte Drehung aufs Ziel, unabhaengig von der Maus.
-	/// AltesFesthalten = die Blickrichtung wird jedes Bild aufs Ziel gesetzt.
+	/// SoftaimMaus = true Soft Aim: the assist NEVER turns on its own. It only bends
+	/// your own mouse movement a bit towards the target, as long as the
+	/// weapon's point of impact is close enough to the hit zone. Without
+	/// mouse movement nothing happens.
+	/// AltesSoftaim = the previous mode "soft aim instead of hold": every frame
+	/// a capped turn towards the target, independent of the mouse.
+	/// AltesFesthalten = the view direction is set onto the target every frame.
 	/// </summary>
 	/// <summary>
-	/// Waffenklasse aus Weapon.WeapClass (WeaponTemplate.weapClass). Werte in der
-	/// SPT-Datenbank (items.json): pistol, smg, assaultRifle, assaultCarbine,
+	/// Weapon class from Weapon.WeapClass (WeaponTemplate.weapClass). Values in the
+	/// SPT database (items.json): pistol, smg, assaultRifle, assaultCarbine,
 	/// marksmanRifle, sniperRifle, shotgun, machinegun, grenadeLauncher,
 	/// specialWeapon.
 	/// </summary>
@@ -62,7 +66,7 @@ namespace Zielhilfe
 		MG,
 		Werfer
 	}
-	/// <summary>Wie der Fangradius von Soft Aim per Maus angegeben wird.</summary>
+	/// <summary>How the catch radius of Soft Aim by mouse is specified.</summary>
 	internal enum Radiusart
 	{
 		Meters,
@@ -75,8 +79,8 @@ namespace Zielhilfe
 		LegacyLockOn
 	}
 	/// <summary>
-	/// Wird vom ConfigurationManager (F12) per Reflexion ueber Klassen- und
-	/// Feldnamen gelesen - kein Verweis auf dessen DLL noetig.
+	/// Read by the ConfigurationManager (F12) via reflection over class and
+	/// field names - no reference to its DLL needed.
 	/// </summary>
 	internal sealed class ConfigurationManagerAttributes
 	{
@@ -84,8 +88,8 @@ namespace Zielhilfe
 
 		public int? Order;
 
-		// false = der ConfigurationManager blendet den Eintrag aus (wird beim
-		// Oeffnen von F12 gelesen). Steuert "Show all settings" (QuickSetup.cs).
+		// false = the ConfigurationManager hides the entry (read when
+		// F12 is opened). Controls "Show all settings" (QuickSetup.cs).
 		public bool? Browsable;
 	}
 	internal static class Einstellungen
@@ -112,7 +116,7 @@ namespace Zielhilfe
 
 		public static ConfigEntry<bool> ZoneKopf, ZoneRumpf, ZoneBecken, ZoneBeine;
 
-		/// <summary>Darf auf diese Koerperstelle gezogen werden?</summary>
+		/// <summary>May this body part be pulled towards?</summary>
 		public static bool Erlaubt(Knochen k)
 		{
 			switch (k)
@@ -132,7 +136,7 @@ namespace Zielhilfe
 
 		public static ConfigEntry<float> RcsHoch;
 
-		// Je Waffenklasse (Index = Waffenklasse, 1..6 belegt).
+		// Per weapon class (index = weapon class, 1..6 used).
 		public static readonly ConfigEntry<bool>[] KlasseEigen = new ConfigEntry<bool>[8];
 
 		public static readonly ConfigEntry<float>[] KlasseMeter = new ConfigEntry<float>[8];
@@ -177,7 +181,7 @@ namespace Zielhilfe
 
 		public static ConfigEntry<float> AufzSichtMeter;
 
-		/// <summary>Die eigene ConfigFile (fuer die Kopfzeile der Aufzeichnung).</summary>
+		/// <summary>Our own ConfigFile (for the header line of the recording).</summary>
 		public static ConfigFile Datei;
 
 		public static readonly ConfigEntry<float>[] KlasseSchubDauer = new ConfigEntry<float>[8];
@@ -186,7 +190,7 @@ namespace Zielhilfe
 
 		public static ConfigEntry<float> SoftMitDeckel;
 
-		/// <summary>Die Werte, die fuer die Waffe in der Hand gelten.</summary>
+		/// <summary>The values that apply to the weapon in hand.</summary>
 		internal struct Werte
 		{
 			public Waffenklasse Klasse;
@@ -243,9 +247,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Werte fuer die Waffe, die der eigene Spieler gerade haelt - einmal je
-		/// Bild bestimmt. Klassen ohne "Eigene Werte" nehmen die allgemeinen
-		/// aus "1b".
+		/// Values for the weapon the own player is currently holding - determined once
+		/// per frame. Classes without "Own values" take the general ones
+		/// from "1b".
 		/// </summary>
 		internal static Werte Aktiv()
 		{
@@ -296,11 +300,11 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// DER Fangradius in Grad fuer eine Zone in dieser Entfernung (Meter,
-		/// vom Feuerpunkt). Einziger Rechenweg - Zielsuche, Anziehung, Reibung
-		/// und Magnet fragen alle hier.
-		///   Art Meter: atan(Meter / Entfernung), begrenzt auf [Untergrenze, Obergrenze]
-		///   Art Grad:  der feste Wert "Radius in Grad"
+		/// THE catch radius in degrees for a zone at this distance (meters,
+		/// from the fire point). Single calculation path - target search, attraction, friction
+		/// and magnet all ask here.
+		///   Kind meters: atan(meters / distance), clamped to [lower limit, upper limit]
+		///   Kind degrees: the fixed value "Radius in degrees"
 		/// </summary>
 		public static float RadiusGrad(float entfernung)
 		{
@@ -348,7 +352,7 @@ namespace Zielhilfe
 
 		public static ConfigEntry<bool> NurSichtbare;
 
-		// Ab 1.4.7: Sicht rein optisch (Durchschuss.NurOptisch).
+		// Since 1.4.7: sight purely optical (Durchschuss.NurOptisch).
 		public static ConfigEntry<bool> NurOptisch;
 
 
@@ -358,7 +362,7 @@ namespace Zielhilfe
 
 		public static ConfigEntry<bool> NurKugelEbenen;
 
-		// Ab 1.4.6: Buesche/Laub verdecken (Laub, unten).
+		// Since 1.4.6: bushes/foliage block (Laub, below).
 		public static ConfigEntry<bool> LaubVerdeckt;
 
 		public static ConfigEntry<float> LaubTiefe;
@@ -429,9 +433,9 @@ namespace Zielhilfe
 
 		public static ConfigEntry<float> VorhaltDaempfung;
 
-		// --- Menue-Werkzeuge -----------------------------------------------
+		// --- Menu tools -----------------------------------------------
 
-		/// <summary>Eintrag nur fuer die alten Arten: Vermerk vorn, nur unter "Advanced settings" sichtbar.</summary>
+		/// <summary>Entry only for the old kinds: note in front, only visible under "Advanced settings".</summary>
 		private static ConfigDescription Alt(string text)
 		{
 			return new ConfigDescription("[legacy modes only] " + text, null,
@@ -444,7 +448,7 @@ namespace Zielhilfe
 				new ConfigurationManagerAttributes { IsAdvanced = true });
 		}
 
-		/// <summary>Platz in der Sektion: hoeher = weiter oben (ConfigurationManager sortiert absteigend).</summary>
+		/// <summary>Position in the section: higher = further up (ConfigurationManager sorts descending).</summary>
 		private static ConfigDescription Reihe(string text, int platz)
 		{
 			return new ConfigDescription(text, null, new ConfigurationManagerAttributes { Order = platz });
@@ -457,10 +461,10 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Die Eintraege, die BepInEx in der cfg gefunden, aber keinem Bind
-		/// zugeordnet hat. BepInEx 5 haelt sie in der privaten Eigenschaft
-		/// ConfigFile.OrphanedEntries und schreibt sie bei jedem Speichern
-		/// zurueck - darum blieben alte Eintraege fuer immer in der Datei.
+		/// The entries that BepInEx found in the cfg but did not assign to
+		/// any bind. BepInEx 5 keeps them in the private property
+		/// ConfigFile.OrphanedEntries and writes them back on every
+		/// save - which is why old entries stayed in the file forever.
 		/// </summary>
 		private static Dictionary<ConfigDefinition, string> Waisen(ConfigFile c)
 		{
@@ -469,9 +473,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Nach allen Binds: was jetzt noch verwaist ist, gehoert zu keiner
-		/// Einstellung mehr (alte Versionen, verschobene und schon uebernommene
-		/// Eintraege). Loeschen und die cfg neu schreiben. Liefert die Namen.
+		/// After all binds: whatever is still orphaned now no longer belongs to any
+		/// setting (old versions, moved and already taken over
+		/// entries). Delete and rewrite the cfg. Returns the names.
 		/// </summary>
 		public static string WaisenEntfernen(ConfigFile c)
 		{
@@ -518,14 +522,14 @@ namespace Zielhilfe
 		public static void Anlegen(ConfigFile c)
 		{
 			Datei = c;
-			// Vor allen Binds merken, welche Eintraege die cfg schon unter den
-			// neuen (englischen) Namen hat - die werden nie ueberschrieben.
+			// Before all binds, remember which entries the cfg already has under the
+			// new (English) names - those are never overwritten.
 			HashSet<ConfigDefinition> vorher = Einstellungsumzug.Vorhandene(c);
 			KampfAufzeichnung = Eintrag.B(c, "8 Diagnostics", "Combat recording", defaultValue: false, Reihe(
 				"Records every fight frame by frame (own player, mouse including all correction "
 				+ "shares, enemies with hit zones, armor and AI intent, shots, hits) to "
 				+ "BepInEx/Zielhilfe-Recordings/<date>-<map>/, one gzip file (JSON Lines) per fight. "
-				+ "Format: see AUFZEICHNUNG-FORMAT.md next to the source code (field names are German). "
+				+ "Format: see RECORDING-FORMAT.md next to the source code (field names are German). "
 				+ "Written in a background thread.", 50));
 			AufzMaxMB = Eintrag.B(c, "8 Diagnostics", "Recording limit per raid (MB)", 200, Reihe(new ConfigDescription(
 				"After this, nothing more is recorded in this raid.",
@@ -551,7 +555,7 @@ namespace Zielhilfe
 					+ "Careful: at 0 the log grows quickly.",
 					new AcceptableValueRange<float>(0f, 5f)));
 
-			// --- Soft Aim per Mauseingabe ------------------------------------
+			// --- Soft Aim by mouse input ------------------------------------
 			Art = Eintrag.B(c, "1b Soft Aim (mouse)", "Assist type", Zielmodus.SoftAimMouse, Reihe(new ConfigDescription(
 					"SoftAimMouse = real soft aim (recommended). The assist never turns on its "
 					+ "own. It intercepts your mouse movement and bends it a bit towards the "
@@ -1004,21 +1008,21 @@ namespace Zielhilfe
 
 			EspEinstellungen.Anlegen(c);
 
-			// "7 AFK Guard" (ab 1.4.0): Notfall-Pause mit automatischer Verteidigung (AfkWache.cs).
+			// "7 AFK Guard" (since 1.4.0): emergency pause with automatic defense (AfkWache.cs).
 			AfkEinstellungen.Anlegen(c);
 
-			// "0 Quick Setup" (ab 1.3.0): fasst die wichtigsten Einstellungen zusammen.
+			// "0 Quick Setup" (since 1.3.0): combines the most important settings.
 			QuickSetup.Anlegen(c, vorher);
 
-			// Einmalig: Werte aus den alten deutschen Namen uebernehmen.
+			// One time: take over values from the old German names.
 			Migriert = Einstellungsumzug.Uebernehmen(c, vorher);
 
-			// Erst NACH der Uebernahme: jetzt stehen die Werte des Nutzers in den
-			// Eintraegen, und nur gegen die laesst sich "Strength" ermitteln.
+			// Only AFTER the transfer: now the user's values are in the
+			// entries, and only against those can "Strength" be determined.
 			QuickSetup.NachUebernahme(c, vorher);
 		}
 
-		/// <summary>Wie viele Einstellungen beim Start aus den deutschen Namen uebernommen wurden.</summary>
+		/// <summary>How many settings were taken over from the German names at startup.</summary>
 		public static int Migriert;
 	}
 	internal sealed class Flugbahn
@@ -1047,24 +1051,24 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Flugbahn wie im Spiel, Schritt fuer Schritt nachgerechnet.
+		/// Trajectory as in the game, recomputed step by step.
 		///
-		/// Bisher: Shot.FormTrajectory + PredictedTrajectoryCalculation. Beleg
-		/// TrajectoryCalculator.Initialize: legt nur den Startpunkt an - die Bahn
-		/// entsteht erst WAEHREND des Flugs (Next()); "history" kommt aus einem
-		/// Vorrat (TrajectoryCalculatorHistory.Withdraw). Die Abfrage las also
-		/// Eintraege einer FRUEHEREN Kugel oder leere - im Raid vom 02.11. lag der
-		/// Fall dadurch auf 110 m bei 72 statt 60 cm, auf 150 m bei 108 statt 117 cm,
-		/// und der Wert blieb je Patrone fuer die ganze Sitzung haengen. Ausserdem
-		/// wurde der Rechner aus dem Vorrat nie zurueckgegeben.
+		/// Previously: Shot.FormTrajectory + PredictedTrajectoryCalculation. Evidence
+		/// TrajectoryCalculator.Initialize: only sets the start point - the path
+		/// is only created DURING the flight (Next()); "history" comes from a
+		/// pool (TrajectoryCalculatorHistory.Withdraw). So the query read
+		/// entries of an EARLIER bullet or empty ones - in the raid of 02.11. this put the
+		/// drop at 110 m at 72 instead of 60 cm, at 150 m at 108 instead of 117 cm,
+		/// and the value stayed stuck per round for the whole session. In addition
+		/// the calculator was never returned to the pool.
 		///
-		/// Jetzt genau TrajectoryCalculator.NextForPlayer (Spieler-Kugeln mit
-		/// Schwerkraft), Schritt 0,01 s:
-		///   k  = Shot.CalculateG1DragCoefficient(|v|) x m x 0,0014223 / (d^2 x BC)
-		///   a  = g - 1,2 x (pi d^2 / 4) x k x |v|^2 / (2 m) x v/|v|
+		/// Now exactly TrajectoryCalculator.NextForPlayer (player bullets with
+		/// gravity), step 0.01 s:
+		///   k  = Shot.CalculateG1DragCoefficient(|v|) x m x 0.0014223 / (d^2 x BC)
+		///   a  = g - 1.2 x (pi d^2 / 4) x k x |v|^2 / (2 m) x v/|v|
 		///   x' = x + v x 0,01 + 0,00005 x a,  v' = v + a x 0,01
-		/// Startgeschwindigkeit InitialSpeed x Weapon.SpeedFactor wie in
-		/// BallisticsCalculator.CreateShot. Fall = Abstand unter der Abschusslinie.
+		/// Muzzle velocity InitialSpeed x Weapon.SpeedFactor as in
+		/// BallisticsCalculator.CreateShot. Drop = distance below the launch line.
 		/// </summary>
 		private Flugbahn(AmmoTemplate patrone, float laufzuschlag)
 		{
@@ -1133,8 +1137,8 @@ namespace Zielhilfe
 			return Mathf.Lerp(_zeitBisMeter[num], _zeitBisMeter[num + 1], t);
 		}
 	}
-	[BepInPlugin("com.kaan.zielhilfe", "Zielhilfe (Aim Assist)", "1.4.7")]
-	public class MainPlugin : BaseUnityPlugin
+	[BepInPlugin("com.kaan.zielhilfe", "Zielhilfe (Aim Assist)", "2.0.0")]
+	public class MainPlugin : BasePlugin
 	{
 		private readonly Zielsuche _suche = new Zielsuche();
 
@@ -1146,22 +1150,22 @@ namespace Zielhilfe
 
 		private bool _tasteWarUnten;
 
-		// Was die Hilfe zuletzt selbst gesetzt hat. Weicht die Drehung im
-		// naechsten Bild davon ab, kommt der Unterschied von der Maus des
-		// Spielers (oder vom Rueckstoss des Spiels).
+		// What the assist last set itself. If the rotation in the
+		// next frame deviates from it, the difference comes from the player's
+		// mouse (or from the game's recoil).
 		private Vector2 _gesetzteDrehung;
 
 		private bool _hatGesetzt;
 
-		// In WELCHEM Bild zuletzt gesetzt wurde. Ohne das veraltet
-		// _gesetzteDrehung: die Hilfe zieht nur in den Bildern, in denen sie
-		// ein Ziel hat (im letzten Raid 4,8 % aller Bilder). In allen anderen
-		// bleibt _gesetzteDrehung stehen, waehrend der Spieler sich weiterdreht.
-		// Beim naechsten Ziel wird dann die Drehung VIELER Bilder durch die
-		// Dauer EINES Bildes geteilt - gemessen wurden so bis zu 7324 Grad/s,
-		// was keine Maus schafft. Das riss den Mausvorrang los und sperrte die
-		// Hilfe 0,25 s lang, und zwar genau im 2. und 3. Bild einer Begegnung:
-		// in 64 % der Begegnungen, also beim Aufschwenken aufs Ziel.
+		// In WHICH frame it was last set. Without this,
+		// _gesetzteDrehung goes stale: the assist only pulls in the frames in which it
+		// has a target (4.8 % of all frames in the last raid). In all others
+		// _gesetzteDrehung stays put while the player keeps turning.
+		// At the next target the rotation of MANY frames is then divided by the
+		// duration of ONE frame - up to 7324 deg/s were measured this way,
+		// which no mouse can do. That triggered the mouse priority and locked the
+		// assist for 0.25 s, precisely in the 2nd and 3rd frame of an encounter:
+		// in 64 % of encounters, i.e. while swinging onto the target.
 		private int _gesetztImBild = -99;
 
 		private float _mausVorrangBis;
@@ -1180,39 +1184,58 @@ namespace Zielhilfe
 
 		private float _letzterFehlerNicken;
 
-		/// <summary>Ist die Zielhilfe in diesem Bild aktiv (Taste gehalten / Immer)? Fuer die ESP-Einstellung "nur mit Zielhilfe".</summary>
+		/// <summary>Is the aim assist active in this frame (key held / Always)? For the ESP setting "only with aim assist".</summary>
 		public static bool HilfeAktiv;
 
-		private void Awake()
+		public override void Load()
 		{
 			Einstellungen.Anlegen(base.Config);
-			base.gameObject.AddComponent<EnemyEsp>();
-			base.gameObject.AddComponent<AfkWache>();
+			// 5.0: own MonoBehaviours must be known to IL2CPP. EspZeichner
+			// is only attached in EnemyEsp.Awake, so register it beforehand.
+			ClassInjector.RegisterTypeInIl2Cpp<EspZeichner>();
+			AddComponent<EnemyEsp>();
+			AddComponent<AfkWache>();
+			ZielhilfeHost.Plugin = this;
+			AddComponent<ZielhilfeHost>();
 			if (Einstellungen.Migriert > 0)
 			{
-				base.Logger.LogInfo("[Zielhilfe] Migrated " + Einstellungen.Migriert + " settings from the German names");
+				Log.LogInfo("[Zielhilfe] Migrated " + Einstellungen.Migriert + " settings from the German names");
 			}
 			string entfernt = Einstellungen.WaisenEntfernen(base.Config);
 			if (entfernt.Length > 0)
 			{
-				base.Logger.LogInfo("[Zielhilfe] Removed obsolete entries from the cfg: " + entfernt);
+				Log.LogInfo("[Zielhilfe] Removed obsolete entries from the cfg: " + entfernt);
 			}
-			SoftAim.Protokoll = base.Logger;
-			Aufzeichnung.Protokoll = base.Logger;
+			SoftAim.Protokoll = base.Log;
+			Aufzeichnung.Protokoll = base.Log;
+			// The hooks into the game (intercept mouse movement, shot, hit,
+			// impact) - each on its own, so that a missing target does not
+			// take the others down with it.
+			Haken("Mouse hook", () => new MausEingabe().Enable());
+			Haken("Shot hook", () => new SchussAbgriff().Enable());
+			Haken("Impact hook", () => new EinschlagAbgriff().Enable());
+			Haken("Bullet end hook", () => new KugelEndeAbgriff().Enable());
+			Haken("Bullet start hook", () => new KugelAbgriff().Enable());
+			// Overridden methods: ArmorPlateCollider does not call the
+			// base, therefore a separate hook per class.
+			Haken("Hit hook", () => new TrefferAbgriff(TrefferAbgriff.Ziel(typeof(BodyPartCollider))).Enable());
+			Haken("Plate hit hook", () => new TrefferAbgriff(TrefferAbgriff.Ziel(typeof(ArmorPlateCollider))).Enable());
+			Log.LogInfo("[Zielhilfe] Ready. Hotkey: " + Einstellungen.Taste.Value.ToString() + ", type: " + Einstellungen.Art.Value + ", mode: " + Einstellungen.Modus.Value);
+		}
+
+		private void Haken(string name, Action einschalten)
+		{
 			try
 			{
-				// Der einzige Eingriff ins Spiel: die Mausbewegung abfangen
-				// (siehe SoftAim.MausEingabe).
-				new Harmony("com.kaan.zielhilfe").PatchAll(typeof(MainPlugin).Assembly);
+				einschalten();
 			}
 			catch (Exception ex)
 			{
-				base.Logger.LogError("[Zielhilfe] Mouse hook failed, Soft Aim (mouse) stays off: " + ex);
+				Log.LogError("[Zielhilfe] " + name + " failed: " + ex);
 			}
-			base.Logger.LogInfo("[Zielhilfe] Ready. Hotkey: " + Einstellungen.Taste.Value.ToString() + ", type: " + Einstellungen.Art.Value + ", mode: " + Einstellungen.Modus.Value);
 		}
 
-		private void Update()
+		internal void Update()
 		{
 			HilfeAktiv = false;
 			QuickSetup.Tick();
@@ -1228,16 +1251,16 @@ namespace Zielhilfe
 					if (flag)
 					{
 						_letzteDiagnose = Time.time;
-						base.Logger.LogInfo("[Zielhilfe] no raid active");
+						Log.LogInfo("[Zielhilfe] no raid active");
 					}
 					return;
 				}
 				if (AfkWache.Aktiv)
 				{
-					// Die AFK-Wache zielt und schiesst selbst (AfkWache.cs). Die
-					// normale Hilfe ruht so lange ganz - sonst zoegen zwei Regler
-					// an derselben Blickrichtung. Fuer das ESP ("nur mit Zielhilfe")
-					// zaehlt die Wache als aktive Hilfe.
+					// The AFK guard aims and shoots by itself (AfkWache.cs). The
+					// normal assist rests completely meanwhile - otherwise two controllers would pull
+					// on the same view direction. For the ESP ("only with aim assist")
+					// the guard counts as an active assist.
 					HilfeAktiv = true;
 					SoftAim.Vergessen();
 					_suche.Vergessen();
@@ -1255,8 +1278,8 @@ namespace Zielhilfe
 				}
 				if (maus && flag2 && !SoftAim.WaffeBereit(ich, out _))
 				{
-					// Keine Schusswaffe schussbereit (Messer, Granate, Nachladen,
-					// Stoerung ...): keine Zielsuche, also auch keine Zonen.
+					// No firearm ready to shoot (knife, grenade, reload,
+					// malfunction ...): no target search, so no zones either.
 					flag2 = false;
 				}
 				HilfeAktiv = flag2;
@@ -1265,23 +1288,23 @@ namespace Zielhilfe
 				bool flag3 = false;
 				if (ich != null && kamera != null && (flag2 || flag))
 				{
-					// Einmal je Bild merken, was zu MIR gehoert - beide
-					// Sichtpruefungen ueberspringen das danach.
+					// Once per frame remember what belongs to ME - both
+					// sight checks then skip that.
 					Zielpunkt.EigeneMerken(ich);
-					// Um welche Achse der Suchkegel liegt. Die alten Arten suchen
-					// wie bisher um die Blickrichtung der Kamera. Soft Aim per Maus
-					// prueft den Radius um die SCHUSSLINIE (Feuerpunkt +
-					// Laufrichtung nach AdjustShotVectors) - sonst waehlte die Suche
-					// Gegner nach einem anderen Mass aus, als die Korrektur danach
-					// anlegt, und aus der Huefte (Muendung einige Grad neben der
-					// Bildmitte) fielen genau die Gegner heraus, auf die die Waffe zeigt.
+					// Which axis the search cone lies around. The old kinds search
+					// as before around the camera view direction. Soft Aim by mouse
+					// checks the radius around the LINE OF FIRE (fire point +
+					// barrel direction after AdjustShotVectors) - otherwise the search would pick
+					// opponents by a different measure than the correction then
+					// applies, and from the hip (muzzle a few degrees off the
+					// screen center) exactly the opponents the weapon points at would drop out.
 					Vector3 achseOrt = kamera.transform.position;
 					Vector3 achse = kamera.transform.forward;
 					float grenzeGrad = Einstellungen.BlickfeldGrad.Value;
 					if (maus)
 					{
-						// Die Grenze rechnet Suchen je Gegner aus seiner Entfernung
-						// (Einstellungen.RadiusGrad); dieser Wert wird dort ersetzt.
+						// Suchen computes the limit per opponent from their distance
+						// (Einstellungen.RadiusGrad); this value is replaced there.
 						grenzeGrad = Einstellungen.RadiusGrad(10f);
 						if (Rueckstoss.Schusslinie(ich, out var schussOrt, out var schussRichtung))
 						{
@@ -1294,22 +1317,22 @@ namespace Zielhilfe
 				if (flag && !_kamerasGemeldet)
 				{
 					_kamerasGemeldet = true;
-					base.Logger.LogInfo("[Zielhilfe] Cameras in raid: " + Spielzugriff.AlleKameras());
-					// Einmal zeigen, welche Kopf-Trefferboxen das Modell hat und wo ihre
-					// Mitte gegenueber dem Kopfknochen liegt. Der Knochen sitzt am
-					// Halsansatz - an den Zahlen sieht man, wie weit daneben er liegt.
-					base.Logger.LogInfo("[Zielhilfe] Head boxes on own player (center "
+					Log.LogInfo("[Zielhilfe] Cameras in raid: " + Spielzugriff.AlleKameras());
+					// Show once which head hitboxes the model has and where their
+					// center lies relative to the head bone. The bone sits at the
+					// base of the neck - the numbers show how far off it is.
+					Log.LogInfo("[Zielhilfe] Head boxes on own player (center "
 						+ "relative to head bone, up/distance): " + Zielpunkt.Kopfboxen(ich));
 				}
 				if (flag)
 				{
 					_letzteDiagnose = Time.time;
-					base.Logger.LogInfo($"[Zielhilfe] key={Einstellungen.Taste.Value} pressed={flag2} " + $"me={ich != null} camera={Spielzugriff.Kameraquelle} " + $"alive={_suche.Gesamt} outFriend={_suche.RausFreund} outFaction={_suche.RausFraktion} " + $"outFar={_suche.RausEntfernung} outBehind={_suche.RausHinterKamera} " + $"outNoBone={_suche.RausKeinKnochen} " + $"outFov={_suche.RausBlickfeld} outSight={_suche.RausSicht} " + $"left={_suche.Uebrig} | nearest enemy {_suche.NaechsterAbstand:0} px " + $"= {_suche.NaechsterWinkel:0.00}° from center | camera field of view " + $"{((kamera != null) ? kamera.fieldOfView : 0f):0.0}° | limit " + ((Einstellungen.BlickfeldGrad.Value > 0f) ? $"{Einstellungen.BlickfeldGrad.Value:0.0}°" : $"{Einstellungen.Blickfeld.Value:0} px") + Zielsuche.GrenzeText(_suche.NaechsterGrenze, _suche.NaechsterGrenzeEntf, _suche.NaechsterWinkel) + ((_suche.LetztesHindernis.Length > 0) ? (" | sight blocked by " + _suche.LetztesHindernis) : "") + " | aim point: " + ((Zielpunkt.LetzteWahl.Length > 0) ? Zielpunkt.LetzteWahl : Zielpunkt.LetzteQuelle) + ((Zielpunkt.LetzterVersatz > 0.001f) ? $" | lead shifts {Zielpunkt.LetzterVersatz * 100f:0} cm = {Zielpunkt.LetzterVersatzGrad:0.000}° [sideways {Zielpunkt.LetzterVersatzSeitlich * 100f:0} cm, up {Zielpunkt.LetzterVersatzHoch * 100f:0} cm]" : "") + ((Zielpunkt.ProbeText.Length > 0) ? (" | lead probe " + Zielpunkt.ProbeText) : "") + ((Zielpunkt.LetzterBildvorhalt > 0.001f) ? $" | frame delay {Zielpunkt.LetzterBildvorhalt * 100f:0} cm" : "") + ((Zielpunkt.LetzteBoxlage.Length > 0) ? (" | head boxes " + Zielpunkt.LetzteBoxlage) : "") + ((Zielpunkt.LetzteBoxhebung != 0f) ? $" | box lift {Zielpunkt.LetzteBoxhebung * 100f:0.0} cm" : "") + ((Zielpunkt.LetzterBoxfehler.Length > 0) ? (" | BOX ERROR " + Zielpunkt.LetzterBoxfehler) : "") + ((Zielpunkt.LetzteEntfernung > 0f) ? $" | {Zielpunkt.LetzteEntfernung:0} m, scope zeroed at {(Zielpunkt.LetzteEinschiessung < 0 ? $"{-Zielpunkt.LetzteEinschiessung} m (default!)" : $"{Zielpunkt.LetzteEinschiessung} m")}" : "") + ((Zielpunkt.LetzterFall != 0f) ? $" | drop compensation {Zielpunkt.LetzterFall * 100f:0} cm [drop {Zielpunkt.FallBeiZiel * 100f:0}/{Zielpunkt.FallBeiEinschuss * 100f:0} cm, zeroing acts {Zielpunkt.NullungWirkt * 100f:0}%, v0 {Zielpunkt.Muendungstempo:0} m/s]" : "") + $" | {1f / Mathf.Max(0.0001f, Time.smoothDeltaTime):0} fps ({Time.smoothDeltaTime * 1000f:0} ms/frame)" + $" | aim line turns {(maus ? SoftAim.ZielRate.x : _nachfuehrung.Gieren):0.0}°/s horizontal, " + $"{(maus ? SoftAim.ZielRate.y : _nachfuehrung.Nicken):0.0}°/s vertical" + (MausHatVorrang ? " | MOUSE HAS PRIORITY" : "") + $" | own rotation {EigeneDrehrate:0}°/s" + " | residual error " + $"{_letzterFehlerGieren:0.000}° / {_letzterFehlerNicken:0.000}°" + ((Rueckstoss.MuendungZumZiel >= 0f) ? $" | MUZZLE to target {Rueckstoss.MuendungZumZiel:0.000}° (horizontal {Rueckstoss.FehlerGieren:0.000}°, vertical {Rueckstoss.FehlerNicken:0.000}°)" : "") + Aufzeichnung.Diagnose() + (maus ? SoftAim.Diagnose() : ((Einstellungen.Art.Value == Zielmodus.LegacySoftAim) ? $" | SOFTAIM, cap {Einstellungen.SoftaimHoechstens.Value:0}°/s" : " | LOCK-ON")) + $" | readjustment {Rueckstoss.NachGieren:0.00}° / {Rueckstoss.NachNicken:0.00}°" + ((Zielpunkt.LetzteParallaxe > 0.001f) ? $" | origin fire point, {Zielpunkt.LetzteParallaxe * 100f:0} cm beside the camera" : " | origin camera") + $" | direction change {Zielpunkt.LetzterWechsel:0.00}" + $" | muzzle vs. camera {Rueckstoss.LetzterGieren:0.00}° / " + $"{Rueckstoss.LetzterNicken:0.00}°" + (Rueckstoss.ImAnschlag ? " (ADS)" : $" | HIP, not compensated: {Rueckstoss.HuefteGieren:0.00}° / {Rueckstoss.HuefteNicken:0.00}°"));
+					Log.LogInfo($"[Zielhilfe] key={Einstellungen.Taste.Value} pressed={flag2} " + $"me={ich != null} camera={Spielzugriff.Kameraquelle} " + $"alive={_suche.Gesamt} outFriend={_suche.RausFreund} outFaction={_suche.RausFraktion} " + $"outFar={_suche.RausEntfernung} outBehind={_suche.RausHinterKamera} " + $"outNoBone={_suche.RausKeinKnochen} " + $"outFov={_suche.RausBlickfeld} outSight={_suche.RausSicht} " + $"left={_suche.Uebrig} | nearest enemy {_suche.NaechsterAbstand:0} px " + $"= {_suche.NaechsterWinkel:0.00}° from center | camera field of view " + $"{((kamera != null) ? kamera.fieldOfView : 0f):0.0}° | limit " + ((Einstellungen.BlickfeldGrad.Value > 0f) ? $"{Einstellungen.BlickfeldGrad.Value:0.0}°" : $"{Einstellungen.Blickfeld.Value:0} px") + Zielsuche.GrenzeText(_suche.NaechsterGrenze, _suche.NaechsterGrenzeEntf, _suche.NaechsterWinkel) + ((_suche.LetztesHindernis.Length > 0) ? (" | sight blocked by " + _suche.LetztesHindernis) : "") + " | aim point: " + ((Zielpunkt.LetzteWahl.Length > 0) ? Zielpunkt.LetzteWahl : Zielpunkt.LetzteQuelle) + ((Zielpunkt.LetzterVersatz > 0.001f) ? $" | lead shifts {Zielpunkt.LetzterVersatz * 100f:0} cm = {Zielpunkt.LetzterVersatzGrad:0.000}° [sideways {Zielpunkt.LetzterVersatzSeitlich * 100f:0} cm, up {Zielpunkt.LetzterVersatzHoch * 100f:0} cm]" : "") + ((Zielpunkt.ProbeText.Length > 0) ? (" | lead probe " + Zielpunkt.ProbeText) : "") + ((Zielpunkt.LetzterBildvorhalt > 0.001f) ? $" | frame delay {Zielpunkt.LetzterBildvorhalt * 100f:0} cm" : "") + ((Zielpunkt.LetzteBoxlage.Length > 0) ? (" | head boxes " + Zielpunkt.LetzteBoxlage) : "") + ((Zielpunkt.LetzteBoxhebung != 0f) ? $" | box lift {Zielpunkt.LetzteBoxhebung * 100f:0.0} cm" : "") + ((Zielpunkt.LetzterBoxfehler.Length > 0) ? (" | BOX ERROR " + Zielpunkt.LetzterBoxfehler) : "") + ((Zielpunkt.LetzteEntfernung > 0f) ? $" | {Zielpunkt.LetzteEntfernung:0} m, scope zeroed at {(Zielpunkt.LetzteEinschiessung < 0 ? $"{-Zielpunkt.LetzteEinschiessung} m (default!)" : $"{Zielpunkt.LetzteEinschiessung} m")}" : "") + ((Zielpunkt.LetzterFall != 0f) ? $" | drop compensation {Zielpunkt.LetzterFall * 100f:0} cm [drop {Zielpunkt.FallBeiZiel * 100f:0}/{Zielpunkt.FallBeiEinschuss * 100f:0} cm, zeroing acts {Zielpunkt.NullungWirkt * 100f:0}%, v0 {Zielpunkt.Muendungstempo:0} m/s]" : "") + $" | {1f / Mathf.Max(0.0001f, Time.smoothDeltaTime):0} fps ({Time.smoothDeltaTime * 1000f:0} ms/frame)" + $" | aim line turns {(maus ? SoftAim.ZielRate.x : _nachfuehrung.Gieren):0.0}°/s horizontal, " + $"{(maus ? SoftAim.ZielRate.y : _nachfuehrung.Nicken):0.0}°/s vertical" + (MausHatVorrang ? " | MOUSE HAS PRIORITY" : "") + $" | own rotation {EigeneDrehrate:0}°/s" + " | residual error " + $"{_letzterFehlerGieren:0.000}° / {_letzterFehlerNicken:0.000}°" + ((Rueckstoss.MuendungZumZiel >= 0f) ? $" | MUZZLE to target {Rueckstoss.MuendungZumZiel:0.000}° (horizontal {Rueckstoss.FehlerGieren:0.000}°, vertical {Rueckstoss.FehlerNicken:0.000}°)" : "") + Aufzeichnung.Diagnose() + (maus ? SoftAim.Diagnose() : ((Einstellungen.Art.Value == Zielmodus.LegacySoftAim) ? $" | SOFTAIM, cap {Einstellungen.SoftaimHoechstens.Value:0}°/s" : " | LOCK-ON")) + $" | readjustment {Rueckstoss.NachGieren:0.00}° / {Rueckstoss.NachNicken:0.00}°" + ((Zielpunkt.LetzteParallaxe > 0.001f) ? $" | origin fire point, {Zielpunkt.LetzteParallaxe * 100f:0} cm beside the camera" : " | origin camera") + $" | direction change {Zielpunkt.LetzterWechsel:0.00}" + $" | muzzle vs. camera {Rueckstoss.LetzterGieren:0.00}° / " + $"{Rueckstoss.LetzterNicken:0.00}°" + (Rueckstoss.ImAnschlag ? " (ADS)" : $" | HIP, not compensated: {Rueckstoss.HuefteGieren:0.00}° / {Rueckstoss.HuefteNicken:0.00}°"));
 				}
 				if (!flag2 || !flag3 || !maus)
 				{
-					// Kein frisches Ziel fuer die Mauskorrektur - dann darf sie
-					// auch keins aus einem frueheren Bild benutzen.
+					// No fresh target for the mouse correction - then it
+					// must not use one from an earlier frame either.
 					SoftAim.Vergessen();
 				}
 				if (!flag2)
@@ -1326,32 +1349,32 @@ namespace Zielhilfe
 				}
 				else if (flag3)
 				{
-					if ((object)ziel != _letztesZiel)
+					if (!Spiel.Gleich(ziel, _letztesZiel))
 					{
 						_nachfuehrung.Vergessen();
-						// Der aufsummierte Rest gehoerte zum alten Gegner.
+						// The accumulated remainder belonged to the old opponent.
 						Rueckstoss.Aufgeben();
 						_letztesZiel = ziel;
 					}
-					// Erst jetzt, fuer das EINE gewaehlte Ziel, die Kopfbox suchen,
-					// die gerade frei liegt. Im Suchlauf waere das acht Strahlen
-					// pro Gegner und Bild.
+					// Only now, for the ONE chosen target, search for the head box
+					// that is currently clear. In the search pass that would be eight rays
+					// per opponent and frame.
 					Knochen stelle = PunktWaehlen(ich, ziel, kamera, maus && Einstellungen.ZoneNachPanzerung.Value, ref zielpunkt, out bool kopfZu);
 					Vector3 vorVorhalt = zielpunkt;
 					if (maus)
 					{
-						// Soft Aim per Maus legt die SCHUSSLINIE auf den Zielpunkt,
-						// nicht das Glas. Damit ist die Erhoehung der Nullung
-						// weggerechnet und der Zielpunkt muss den ganzen Kugelfall
-						// tragen (Fall b in Fallausgleich). Rueckstoss.Versatz und
-						// Nachregeln laufen in dieser Art nicht - ohne diese Zeile
-						// stuende hier ein Restwert aus einer alten Art.
+						// Soft Aim by mouse puts the LINE OF FIRE on the aim point,
+						// not the scope. This calculates out the elevation from zeroing
+						// and the aim point must carry the whole bullet
+						// drop (case b in Fallausgleich). Rueckstoss.Versatz and
+						// readjustment do not run in this kind - without this line
+						// a leftover value from an old kind would sit here.
 						Rueckstoss.AktiverAnteil = 1f;
 					}
 					zielpunkt = Zielpunkt.MitVorhalt(ich, ziel, zielpunkt);
-					// Wie weit schieben Vorhalt und Fallausgleich den Punkt von der
-					// Box weg? Ein Kopf ist gut 20 cm gross - alles darueber geht
-					// daneben, egal wie sauber die Box gewaehlt war.
+					// How far do lead and drop compensation push the point away from the
+					// box? A head is a good 20 cm in size - anything beyond that
+					// misses, no matter how cleanly the box was chosen.
 					Vector3 versatz = zielpunkt - vorVorhalt;
 					Zielpunkt.LetzterVersatz = versatz.magnitude;
 					Zielpunkt.LetzterVersatzHoch = versatz.y;
@@ -1364,7 +1387,7 @@ namespace Zielhilfe
 						Vector3.Angle(vorVorhalt - augeOrt, zielpunkt - augeOrt);
 					if (maus)
 					{
-						// Nicht drehen - nur fuer die Mauskorrektur hinterlegen.
+						// Do not turn - only store for the mouse correction.
 						ZonenMerken(ziel, zielpunkt, vorVorhalt, versatz, kopfZu, stelle,
 							Vector3.Distance(ich.Position, vorVorhalt));
 					}
@@ -1376,16 +1399,16 @@ namespace Zielhilfe
 			}
 			catch (Exception ex)
 			{
-				base.Logger.LogWarning("[Zielhilfe] " + ex.Message);
+				Log.LogWarning("[Zielhilfe] " + ex.Message);
 			}
 		}
 
 		/// <summary>
-		/// Waehlt fuer das EINE Ziel die Stelle und den Punkt (vor Vorhalt/Fall):
-		/// nach Panzerung (Panzerung.Waehlen) oder die eingestellte Koerperstelle
-		/// samt freier Kopfbox und Brust-Ausweichen. zielpunkt kommt mit dem Punkt
-		/// der Zielsuche (Zielpunkt.Fuer) herein und bleibt, wenn nichts Besseres
-		/// gefunden wird. Gemeinsam fuer die Zielhilfe und die AFK-Wache (ab 1.4.0).
+		/// Chooses the spot and the point (before lead/drop) for the ONE target:
+		/// by armor (Panzerung.Waehlen) or the configured body part
+		/// including clear head box and chest fallback. zielpunkt comes in with the point
+		/// from the target search (Zielpunkt.Fuer) and stays if nothing better
+		/// is found. Shared by the aim assist and the AFK guard (since 1.4.0).
 		/// </summary>
 		internal static Knochen PunktWaehlen(Player ich, Player ziel, Camera kamera, bool nachPanzerung, ref Vector3 zielpunkt, out bool kopfZu)
 		{
@@ -1394,22 +1417,22 @@ namespace Zielhilfe
 			SoftAim.ZonenGrund = "body part";
 			if (nachPanzerung)
 			{
-				// Ersetzt fuer diese Art die feste Koerperstelle samt
-				// Kopfbox- und Brust-Ausweichlogik: dieselbe Sichtpruefung
-				// je Kopfbox, nur in der Reihenfolge der Panzerung, und eine
-				// verdeckte Kopfzone faellt weg.
+				// For this kind replaces the fixed body part including
+				// the head box and chest fallback logic: the same sight check
+				// per head box, just in the order of the armor, and a
+				// covered head zone is dropped.
 				stelle = Panzerung.Waehlen(ich, ziel, kamera, out zielpunkt, out kopfZu);
 			}
 			else if (Einstellungen.Ziel.Value == Knochen.Head
 				&& Einstellungen.Kopfziel.Value == Kopfbox.Visible
 				&& Zielpunkt.SichtbareBox(ziel, kamera, out var boxmitte, out var boxname))
 			{
-				// Keine einzige Kopfbox frei? Dann steht Deckung davor.
-				// Auf den Kopf zu zielen heisst dann, in die Deckung zu
-				// schiessen - die Brust ist groesser und oft daneben frei.
-				// Kopf <-> Brust nicht bei jedem Flackern der Sicht umschalten
-				// (ZonenRuhe, Ruhe.cs): verdeckt erst nach kurzer Zeit auf die
-				// Brust, zurueck erst, wenn der Kopf eine Weile am Stueck frei ist.
+				// Not a single head box clear? Then there is cover in front.
+				// Aiming at the head then means shooting into the
+				// cover - the chest is larger and often clear beside it.
+				// Do not switch head <-> chest on every flicker of sight
+				// (ZonenRuhe, Ruhe.cs): covered only goes to the chest after a short time,
+				// back only once the head has been clear for a while in a row.
 				bool kopfFrei = !boxname.EndsWith("(covered)");
 				bool ausweichen = Einstellungen.BrustAusweichen != null && Einstellungen.BrustAusweichen.Value;
 				if (ZonenRuhe.Instanz.Schritt(ziel, Time.time, kopfFrei, ausweichen))
@@ -1438,10 +1461,10 @@ namespace Zielhilfe
 
 		private readonly Zone[] _zonen = new Zone[4];
 
-		// Sicht je Zone entprellt (Ruhe.cs): eine Zone gilt erst nach ZoneZuSek
-		// ununterbrochen verdeckt als zu und erst nach ZoneFreiSek ununterbrochen
-		// frei wieder als frei. Ohne das zieht Soft Aim bei flackernder Sicht
-		// bildweise zwischen Kopf und Rumpf hin und her.
+		// Sight per zone debounced (Ruhe.cs): a zone only counts as blocked after ZoneZuSek
+		// of uninterrupted cover and only as clear again after ZoneFreiSek of uninterrupted
+		// clearance. Without this, Soft Aim pulls back and forth between head and torso
+		// frame by frame when sight flickers.
 		private readonly Entprellung[] _zonenSicht = { new Entprellung(), new Entprellung(), new Entprellung(), new Entprellung() };
 
 		private const float ZoneZuSek = 0.25f;
@@ -1451,36 +1474,36 @@ namespace Zielhilfe
 		private readonly Collider[][] _kollider = { new Collider[8], new Collider[8], new Collider[8], new Collider[8] };
 
 		/// <summary>
-		/// Legt die Trefferzonen des gewaehlten Gegners fuer Soft Aim per Maus an:
-		/// die Zone der eingestellten Koerperstelle (Wunschzone, Zielpunkt =
-		/// der gewaehlte Punkt samt Kopfbox-Wahl) und die uebrigen von Kopf,
-		/// Rumpf, Becken als Rueckfall (Zielpunkt = Mitte ihrer Huelle). Alle
-		/// Zonen werden um denselben Vorhalt/Kugelfall verschoben. Ist der Kopf
-		/// verdeckt und wurde deshalb auf die Brust ausgewichen, faellt die
-		/// Kopfzone weg - sonst zoege der Rueckfall wieder in die Deckung.
+		/// Sets up the hit zones of the chosen opponent for Soft Aim by mouse:
+		/// the zone of the configured body part (preferred zone, aim point =
+		/// the chosen point including head box choice) and the others of head,
+		/// torso, pelvis as fallback (aim point = center of their hull). All
+		/// zones are shifted by the same lead/bullet drop. If the head is
+		/// covered and it therefore fell back to the chest, the head zone
+		/// is dropped - otherwise the fallback would pull into the cover again.
 		/// </summary>
 		private void ZonenMerken(Player ziel, Vector3 zielpunkt, Vector3 vorVorhalt, Vector3 versatz, bool kopfZu, Knochen stelle, float entfernung)
 		{
 			int anzahl = 0;
 			int wunsch = -1;
-			// Sicht JE ZONE in jedem Bild, vom Feuerpunkt aus: eine Zone hinter
-			// Deckung zieht nicht - weder Anziehung noch Magnet, Mitdrehen oder
-			// Schub. Ist die Wunschzone verdeckt, bleibt nur die freie Zone.
+			// Sight PER ZONE in every frame, from the fire point: a zone behind
+			// cover does not pull - neither attraction nor magnet, turn-along or
+			// boost. If the preferred zone is covered, only the clear zone remains.
 			Vector3 start = Zielpunkt.SichtStart(Spielzugriff.Ich, Spielzugriff.Kamera);
 			SoftAim.SichtGrund = "";
 			for (int i = 0; i < 4; i++)
 			{
 				Knochen art = (Knochen)i;
 				SoftAim.SichtZonen[i] = -1;
-				// Gesperrte Zonen ziehen auch nicht als Rueckfall - ausser sie sind
-				// selbst die gewaehlte (Ausweich- oder eingestellte) Zone.
+				// Blocked zones do not pull as fallback either - unless they are
+				// the chosen (fallback or configured) zone itself.
 				if (art != stelle && !Einstellungen.Erlaubt(art))
 				{
 					continue;
 				}
 				if (art == Knochen.Head && kopfZu)
 				{
-					// Keine Kopfbox frei (SichtbareBox).
+					// No head box clear (SichtbareBox).
 					SoftAim.SichtZonen[i] = 0;
 					continue;
 				}
@@ -1514,15 +1537,15 @@ namespace Zielhilfe
 				SoftAim.Vergessen();
 				return;
 			}
-			// Mitdrehen bekommt das MOMENTANE Tempo des Ziels (ab 1.4.4) und den
-			// Vorhalt dieses Bildes (dessen Aenderung bewegt den Zielpunkt mit).
-			// Beides stammt aus dem MitVorhalt-Aufruf direkt davor (Update).
+			// Turn-along gets the MOMENTARY speed of the target (since 1.4.4) and the
+			// lead of this frame (whose change moves the aim point along).
+			// Both come from the MitVorhalt call directly before (Update).
 			Vector3 tempoRoh = Zielpunkt.VorhaltTempoRoh;
 			tempoRoh.y = 0f;
 			SoftAim.Merken(ziel, _zonen, anzahl, wunsch, entfernung, tempoRoh, Zielpunkt.VorhaltVektor);
 		}
 
-		private void LateUpdate()
+		internal void LateUpdate()
 		{
 			try
 			{
@@ -1556,7 +1579,7 @@ namespace Zielhilfe
 			}
 		}
 
-		private void OnDestroy()
+		internal void OnDestroy()
 		{
 			Aufzeichnung.RaidVorbei();
 		}
@@ -1601,9 +1624,9 @@ namespace Zielhilfe
 		private void Hinziehen(Player ich, Camera kamera, Vector3 zielWelt)
 		{
 			Vector3 vector = ((kamera != null) ? kamera.transform.position : (ich.Position + Vector3.up * 1.5f));
-			// Ursprung fuer den ZIELWINKEL: der Punkt, an dem die Kugel startet.
-			// Die Kamera bleibt daneben erhalten - sie wird weiter fuer die
-			// Drehratenmessung und die Diagnose gebraucht.
+			// Origin for the TARGET ANGLE: the point where the bullet starts.
+			// The camera is kept alongside - it is still needed for the
+			// turn rate measurement and the diagnostics.
 			Vector3 ursprung = vector;
 			if (Einstellungen.VomFeuerpunkt != null && Einstellungen.VomFeuerpunkt.Value)
 			{
@@ -1612,8 +1635,8 @@ namespace Zielhilfe
 					if (ich.HandsController is Player.FirearmController waffe0)
 					{
 						Vector3 fp = waffe0.FireportPosition;
-						// Gegen den Fall absichern, dass die Waffe gerade
-						// gewechselt wird und der Punkt noch im Ursprung liegt.
+						// Guard against the case that the weapon is just being
+						// switched and the point is still at the origin.
 						if ((fp - vector).sqrMagnitude < 4f)
 						{
 							ursprung = fp;
@@ -1633,19 +1656,19 @@ namespace Zielhilfe
 				float num2 = (0f - Mathf.Asin(Mathf.Clamp(vector2.y, -1f, 1f))) * 57.29578f;
 				float deltaTime = Time.deltaTime;
 				Vector3 relativTempo = Zielpunkt.LetztesTempo - ((ich != null) ? ich.Velocity : Vector3.zero);
-				// ABSICHTLICH die Kamera und nicht der Feuerpunkt: der Feuerpunkt
-				// schwingt mit der Waffenanimation, und dieses Schwingen wuerde
-				// als Zieldrehung durchschlagen. Der Unterschied im Winkel ist
-				// hier zweiter Ordnung, das Rauschen waere erster.
+				// DELIBERATELY the camera and not the fire point: the fire point
+				// swings with the weapon animation, and this swinging would come
+				// through as target rotation. The difference in angle is
+				// second order here, the noise would be first order.
 				_nachfuehrung.Messen(vector, zielWelt, relativTempo, deltaTime);
 				_nachfuehrung.Beitrag(deltaTime, out var gieren, out var nicken);
 				Rueckstoss.Versatz(ich, kamera, deltaTime, out var gieren2, out var nicken2);
 				num += gieren2;
 				num2 += nicken2;
-				// Und obendrauf die Nachregelung aus dem, was die Muendung im
-				// letzten Bild WIRKLICH getroffen haette. Sie bekommt als Mass
-				// den Kamerafehler des letzten Bildes: solange der gross ist,
-				// schwenkt die Hilfe noch auf und es gibt nichts nachzuregeln.
+				// And on top of that the readjustment from what the muzzle
+				// would REALLY have hit in the last frame. Its measure is
+				// the camera error of the last frame: as long as that is large,
+				// the assist is still swinging in and there is nothing to readjust.
 				Rueckstoss.Nachregeln(deltaTime,
 					Mathf.Max(Mathf.Abs(_letzterFehlerGieren), Mathf.Abs(_letzterFehlerNicken)),
 					out var nachG, out var nachN);
@@ -1653,13 +1676,13 @@ namespace Zielhilfe
 				num2 += nachN;
 				Vector2 rotation = ich.Rotation;
 
-				// --- Vorrang fuer die eigene Maus ---------------------------
-				// Die Hilfe SETZT die Blickrichtung jedes Bild neu. Ohne diese
-				// Bremse kaeme man von einem einmal erfassten Ziel nicht mehr weg.
-				// Die Notbremse gibt es nur, weil das Festhalten den Zeiger
-				// gefangen hielt. Im Softaim-Modus wird die Drehung nie gesetzt,
-				// sondern nur ergaenzt - da ist nichts, wovon man befreit werden
-				// muesste, und jede Sperre waere nur ein Loch in der Hilfe.
+				// --- Priority for your own mouse ---------------------------
+				// The assist SETS the view direction anew every frame. Without this
+				// brake you could no longer get away from a target once acquired.
+				// The emergency brake only exists because holding kept the pointer
+				// captured. In soft aim mode the rotation is never set,
+				// only added to - there is nothing to be freed
+				// from, and every lock would just be a hole in the assist.
 				bool weich = Einstellungen.Art.Value == Zielmodus.LegacySoftAim;
 				if (weich)
 				{
@@ -1668,9 +1691,9 @@ namespace Zielhilfe
 				}
 				if (Einstellungen.MausVorrang.Value && !weich)
 				{
-					// Nur vergleichen, wenn der Bezugspunkt aus dem unmittelbar
-					// vorhergehenden Bild stammt. Sonst misst man nicht die Maus,
-					// sondern die Luecke, in der die Hilfe gar nicht lief.
+					// Only compare if the reference point comes from the immediately
+					// preceding frame. Otherwise you measure not the mouse
+					// but the gap in which the assist did not run at all.
 					if (_hatGesetzt && Time.frameCount == _gesetztImBild + 1 && deltaTime > 0.0001f)
 					{
 						float quer = Mathf.Abs(Mathf.DeltaAngle(_gesetzteDrehung.x, rotation.x));
@@ -1683,16 +1706,16 @@ namespace Zielhilfe
 					}
 					else
 					{
-						// Kein brauchbarer Bezugspunkt: in diesem Bild nicht
-						// urteilen. Der Wert wird genullt, damit im Protokoll
-						// nicht der alte stehen bleibt.
+						// No usable reference point: do not judge in this frame.
+						// The value is zeroed, so that the log
+						// does not keep showing the old one.
 						EigeneDrehrate = 0f;
 					}
 					if (Time.time < _mausVorrangBis)
 					{
-						// Nicht ziehen. Die gemerkte Drehung verwerfen, sonst
-						// gilt die eigene Bewegung im naechsten Bild erneut als
-						// Abweichung und der Vorrang haelt sich selbst am Leben.
+						// Do not pull. Discard the remembered rotation, otherwise
+						// your own movement counts as a deviation again in the next frame
+						// and the priority keeps itself alive.
 						_hatGesetzt = false;
 						_letzterFehlerGieren = 0f;
 						_letzterFehlerNicken = 0f;
@@ -1705,10 +1728,10 @@ namespace Zielhilfe
 				float value = Einstellungen.Totzone.Value;
 				if (!(Mathf.Abs(gieren) > 0.0005f) && !(Mathf.Abs(nicken) > 0.0005f) && Mathf.Abs(Mathf.DeltaAngle(rotation.x, num)) < value && Mathf.Abs(Mathf.DeltaAngle(rotation.y, num2)) < value)
 				{
-					// In der Totzone wird nicht gedreht - dann ist die jetzige
-					// Drehung der richtige Bezug fuers naechste Bild. Sonst
-					// gilt das ruhige Verharren auf dem Ziel im naechsten Bild
-					// als Mausbewegung.
+					// In the dead zone nothing is turned - then the current
+					// rotation is the right reference for the next frame. Otherwise
+					// calmly staying on the target counts as mouse movement
+					// in the next frame.
 					_gesetzteDrehung = rotation;
 					_hatGesetzt = true;
 					_gesetztImBild = Time.frameCount;
@@ -1721,16 +1744,16 @@ namespace Zielhilfe
 				bool vollerZug = true;
 				if (weich)
 				{
-					// Softaim: NICHT setzen, sondern schieben.
+					// Soft aim: do NOT set, but push.
 					//
-					// Der Unterschied ist der ganze Punkt. Beim Setzen ist es
-					// gleichgueltig, was die Maus im selben Bild getan hat - der
-					// Wert wird ueberschrieben, und der Zeiger klebt. Hier steht
-					// alles, was die Maus getan hat, bereits in rotation und
-					// bleibt erhalten; addiert wird nur die Korrektur, und die
-					// ist auf SoftaimHoechstens Grad je Sekunde gedeckelt.
-					// Der Spieler dreht also immer mit voller Geschwindigkeit
-					// und die Hilfe legt hoechstens ihren Deckel obendrauf.
+					// The difference is the whole point. When setting, it does
+					// not matter what the mouse did in the same frame - the
+					// value is overwritten, and the pointer sticks. Here
+					// everything the mouse did is already in rotation and
+					// is preserved; only the correction is added, and it
+					// is capped at SoftaimHoechstens degrees per second.
+					// So the player always turns at full speed
+					// and the assist adds at most its cap on top.
 					float fehlerX = Mathf.DeltaAngle(rotation.x, num);
 					float fehlerY = Mathf.DeltaAngle(rotation.y, num2);
 					float deckel = Einstellungen.SoftaimHoechstens.Value * deltaTime;
@@ -1738,9 +1761,9 @@ namespace Zielhilfe
 					float wunschY = fehlerY * value2;
 					float zugX = Mathf.Clamp(wunschX, 0f - deckel, deckel);
 					float zugY = Mathf.Clamp(wunschY, 0f - deckel, deckel);
-					// Wurde gedeckelt, zieht die Hilfe mit voller Kraft und
-					// kommt trotzdem nicht hinterher - dann ist ein stehender
-					// Restfehler normal und kein Grund fuer den Notaus.
+					// If it was capped, the assist pulls with full force and
+					// still cannot keep up - then a remaining
+					// error is normal and no reason for the emergency stop.
 					vollerZug = Mathf.Abs(wunschX) <= deckel
 								&& Mathf.Abs(wunschY) <= deckel;
 					ich.Rotation = new Vector2(rotation.x + zugX + gieren,
@@ -1777,7 +1800,7 @@ namespace Zielhilfe
 				_klemmt = 0f;
 				if (Einstellungen.Diagnose.Value)
 				{
-					base.Logger.LogWarning($"[Zielhilfe] Emergency stop: was {num:0.0}° off the target, " + "target tracking reset.");
+					Log.LogWarning($"[Zielhilfe] Emergency stop: was {num:0.0}° off the target, " + "target tracking reset.");
 				}
 			}
 		}
@@ -1862,38 +1885,38 @@ namespace Zielhilfe
 
 		public static float LetzterNicken;
 
-		// Beim Hueftschuss wird NICHT ausgeglichen (siehe unten), der Versatz
-		// aber trotzdem gemessen - sonst weiss man nicht, wie gross das Problem
-		// im Nahkampf ueberhaupt ist.
+		// For hip fire there is NO compensation (see below), but the offset
+		// is measured anyway - otherwise you do not know how big the problem
+		// in close combat is at all.
 		public static float HuefteGieren;
 
 		public static float HuefteNicken;
 
 		public static bool ImAnschlag;
 
-		// Wie stark die Muendung in DIESEM Bild auf den Zielpunkt gedreht
-		// wurde - 0 = gar nicht, 1 = voll. Der Fallausgleich haengt daran:
-		// zeigt die Muendung selbst aufs Ziel, ist die Erhoehung durch die
-		// Nullung weggerechnet und der Zielpunkt muss den ganzen Fall tragen.
+		// How strongly the muzzle was turned onto the aim point in THIS
+		// frame - 0 = not at all, 1 = fully. The drop compensation depends on it:
+		// if the muzzle itself points at the target, the elevation from
+		// zeroing is calculated out and the aim point must carry the whole drop.
 		public static float AktiverAnteil;
 
-		// DIE entscheidende Zahl: Winkel zwischen der Muendung und der Richtung
-		// zum Zielpunkt. Der Restfehler misst nur Kamera gegen Zielpunkt - die
-		// Kugel verlaesst aber die Muendung. Erst dieser Wert sagt, ob der
-		// Schuss den Kopf trifft.
+		// THE decisive number: angle between the muzzle and the direction
+		// to the aim point. The residual error only measures camera against aim point - but the
+		// bullet leaves the muzzle. Only this value tells whether the
+		// shot hits the head.
 		public static float MuendungZumZiel = -1f;
 
-		// Derselbe Fehler, aber mit Vorzeichen und getrennt nach quer/hoch -
-		// nur so laesst er sich wegregeln statt nur anzeigen.
+		// The same error, but signed and separated into sideways/up -
+		// only this way can it be regulated away instead of just displayed.
 		public static float FehlerGieren;
 
 		public static float FehlerNicken;
 
 		private static bool _hatFehler;
 
-		// Aufsummierte Korrektur. Das ist der Unterschied zur alten
-		// Vorwaertsrechnung: was ein Bild nicht geschafft hat, bleibt stehen
-		// und wird im naechsten weiter abgebaut.
+		// Accumulated correction. That is the difference from the old
+		// feed-forward calculation: what one frame did not manage remains
+		// and continues to be reduced in the next.
 		private static float _nachGieren;
 
 		private static float _nachNicken;
@@ -1913,17 +1936,17 @@ namespace Zielhilfe
 			LetzterGieren = 0f;
 			LetzterNicken = 0f;
 			AktiverAnteil = 0f;
-			// ACHTUNG: die aufsummierte Nachregelung wird hier absichtlich NICHT
-			// geloescht. Vergessen() laeuft auch, wenn nur der Vorwaertsausgleich
-			// aus ist oder die Waffe einen Moment nicht greifbar war - die Summe
-			// faenge sonst jedes Bild wieder bei null an. Sie wird per Aufgeben()
-			// geloescht, und zwar beim Zielwechsel und wenn kein Ziel da ist.
+			// WARNING: the accumulated readjustment is deliberately NOT
+			// cleared here. Vergessen() also runs when only the feed-forward compensation
+			// is off or the weapon could not be accessed for a moment - otherwise the sum
+			// would start at zero again every frame. It is cleared via Aufgeben(),
+			// namely on target change and when there is no target.
 		}
 
 		/// <summary>
-		/// Setzt nur die aufsummierte Nachregelung zurueck. Noetig bei jedem
-		/// Zielwechsel: der Rest, der beim alten Gegner uebrig war, hat beim
-		/// neuen nichts zu suchen.
+		/// Resets only the accumulated readjustment. Needed on every
+		/// target change: the remainder left over with the old opponent has
+		/// no business with the new one.
 		/// </summary>
 		public static void Aufgeben()
 		{
@@ -1933,17 +1956,17 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Der eigentliche Regelkreis auf die MUENDUNG.
+		/// The actual control loop on the MUZZLE.
 		///
-		/// Gemessen wird, wohin die Muendung im letzten Bild wirklich gezeigt
-		/// hat (FehlerZumZiel). Der Rest wird aufsummiert und auf den Zielwert
-		/// gelegt - solange, bis er verschwunden ist. Anders als die
-		/// Vorwaertsrechnung braucht das kein Modell davon, WIE der Versatz
-		/// zustande kommt; es genuegt, ihn zu sehen.
+		/// It measures where the muzzle really pointed in the last
+		/// frame (FehlerZumZiel). The remainder is accumulated and added
+		/// to the target value - until it has disappeared. Unlike the
+		/// feed-forward calculation this needs no model of HOW the offset
+		/// arises; it is enough to see it.
 		///
-		/// Aufsummiert wird nur, wenn die Kamera schon nahe am Zielpunkt steht.
-		/// Sonst liefe die Summe waehrend des Aufschwenkens voll und riesse die
-		/// Waffe hinterher ueber das Ziel hinaus.
+		/// It only accumulates when the camera is already close to the aim point.
+		/// Otherwise the sum would fill up during the swing-in and then yank the
+		/// weapon past the target.
 		/// </summary>
 		public static void Nachregeln(float dt, float kamerafehler,
 									  out float gieren, out float nicken)
@@ -1958,23 +1981,23 @@ namespace Zielhilfe
 			}
 			if (_hatFehler)
 			{
-				// Dem Fallausgleich Bescheid sagen. Der rechnet anders, je
-				// nachdem, WAS am Ende auf den Zielpunkt zeigt: zeigt das Glas
-				// hin, hebt die Nullung den Lauf schon von selbst; zeigt die
-				// MUENDUNG hin, ist diese Hebung weggerechnet und der Zielpunkt
-				// muss den ganzen Kugelfall tragen.
+				// Tell the drop compensation. It computes differently depending
+				// on WHAT ends up pointing at the aim point: if the scope points
+				// there, the zeroing already raises the barrel by itself; if the
+				// MUZZLE points there, this raise is calculated out and the aim point
+				// must carry the whole bullet drop.
 				//
-				// Und genau das tut dieser Regelkreis: er dreht die Muendung
-				// auf den Zielpunkt. Im Spielcode nachgesehen ist
+				// And that is exactly what this control loop does: it turns the muzzle
+				// onto the aim point. Looked up in the game code,
 				// WeaponDirection = Fireport.TransformDirection(
-				//   ProceduralWeaponAnimation.ShotDirection), und ShotDirection
-				// kommt aus CalculateShotDirectionForIron - also aus Kimme,
-				// Korn und der Einschiessentfernung der Waffe. Die Nullung
-				// steckt damit bereits in der Laufrichtung drin; wer die
-				// Muendung aufs Ziel dreht, rechnet sie weg.
+				//   ProceduralWeaponAnimation.ShotDirection), and ShotDirection
+				// comes from CalculateShotDirectionForIron - so from rear sight,
+				// front sight and the zeroing distance of the weapon. The zeroing
+				// is therefore already in the barrel direction; whoever turns the
+				// muzzle onto the target calculates it out.
 				//
-				// Ohne diese Zeile stimmte die Rechnung nur zufaellig, naemlich
-				// solange der Vorwaertsausgleich ohnehin auf 1 stand.
+				// Without this line the calculation was only right by chance, namely
+				// as long as the feed-forward compensation was at 1 anyway.
 				AktiverAnteil = 1f;
 			}
 			if (_hatFehler && kamerafehler < 1f)
@@ -2006,13 +2029,13 @@ namespace Zielhilfe
 							 && ich.ProceduralWeaponAnimation.IsAiming;
 				if (!ImAnschlag)
 				{
-					// Aus der Huefte wurde frueher NICHT ausgeglichen - die
-					// Waffe steht dort dauerhaft schief zur Kamera, das ist
-					// Haltung und nicht Rueckstoss. Die Messung hat das aber
-					// widerlegt: die Kamera lag sauber auf dem Ziel, die
-					// MUENDUNG im Mittel 2,8 Grad daneben. Also wird jetzt
-					// auch hier ausgeglichen, mit eigener Staerke und
-					// eigener Obergrenze.
+					// From the hip there used to be NO compensation - the
+					// weapon there is permanently tilted relative to the camera, that is
+					// posture and not recoil. But the measurement
+					// disproved that: the camera sat cleanly on the target, the
+					// MUZZLE was 2.8 degrees off on average. So now it is
+					// compensated here too, with its own strength and
+					// its own upper limit.
 					Messen(ich, kamera, out HuefteGieren, out HuefteNicken);
 					float huefte = ((Einstellungen.HuefteAusgleich != null)
 						? Mathf.Clamp01(Einstellungen.HuefteAusgleich.Value) : 0f);
@@ -2023,7 +2046,7 @@ namespace Zielhilfe
 					}
 					float grenze = ((Einstellungen.HuefteHoechstens != null)
 						? Einstellungen.HuefteHoechstens.Value : 8f);
-					// Waffe gesenkt oder im Anlegen: dann nicht dagegenhalten.
+					// Weapon lowered or being raised: then do not counteract.
 					if (Mathf.Sqrt(HuefteGieren * HuefteGieren + HuefteNicken * HuefteNicken)
 						> grenze * 2f)
 					{
@@ -2043,11 +2066,11 @@ namespace Zielhilfe
 					return;
 				}
 				HuefteGieren = (HuefteNicken = 0f);
-				// Die Richtung, in die die Kugel WIRKLICH fliegt (nach
-				// AdjustShotVectors), nicht das rohe WeaponDirection. Vorher stand
-				// hier der rohe Vektor - bei Sichtfeld 70 ist der Versatz damit
-				// rund 1,4-mal zu klein gemessen, und der Rest blieb an der
-				// Nachregelung haengen, die ihn nur langsam aufsummiert.
+				// The direction in which the bullet REALLY flies (after
+				// AdjustShotVectors), not the raw WeaponDirection. Previously
+				// the raw vector stood here - at field of view 70 the offset was then
+				// measured about 1.4 times too small, and the remainder stayed with the
+				// readjustment, which only accumulates it slowly.
 				if (!Schusslinie(ich, out _, out var weaponDirection))
 				{
 					Vergessen();
@@ -2076,9 +2099,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Misst, wie weit die MUENDUNG neben dem Zielpunkt liegt. Das ist die
-		/// Zahl, die ueber Treffer oder Fehlschuss entscheidet - unabhaengig
-		/// davon, wie sauber die Kamera liegt.
+		/// Measures how far the MUZZLE is off the aim point. That is the
+		/// number that decides between hit and miss - independent
+		/// of how cleanly the camera sits.
 		/// </summary>
 		public static void FehlerZumZiel(Player ich, Vector3 kameraOrt, Vector3 zielWelt)
 		{
@@ -2096,8 +2119,8 @@ namespace Zielhilfe
 				}
 				Vector3 z = zumZiel.normalized;
 				MuendungZumZiel = Vector3.Angle(r, z);
-				// Vorzeichen: wie viel die MUENDUNG drehen muss, um auf dem Ziel
-				// zu landen. Genau das kommt gleich auf den Zielwert drauf.
+				// Sign: how much the MUZZLE has to turn to end up
+				// on the target. Exactly that is added to the target value next.
 				FehlerGieren = Mathf.DeltaAngle(Gieren(r), Gieren(z));
 				FehlerNicken = Mathf.DeltaAngle(Nicken(r), Nicken(z));
 				_hatFehler = true;
@@ -2108,11 +2131,11 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Die Schusslinie: Startpunkt und Flugrichtung der Kugel, genau so, wie
-		/// Player.FirearmController.Shot() sie ans Geschoss uebergibt
-		/// (CurrentFireport.position + WeaponDirection, beide durch
-		/// AdjustShotVectors). Richtung normiert. Falsch, wenn keine Feuerwaffe
-		/// in der Hand ist.
+		/// The line of fire: start point and flight direction of the bullet, exactly as
+		/// Player.FirearmController.Shot() passes them to the projectile
+		/// (CurrentFireport.position + WeaponDirection, both through
+		/// AdjustShotVectors). Direction normalized. False if no firearm
+		/// is in hand.
 		/// </summary>
 		internal static bool Schusslinie(Player ich, out Vector3 start, out Vector3 richtung)
 		{
@@ -2129,29 +2152,29 @@ namespace Zielhilfe
 				{
 					return false;
 				}
-				// WeaponDirection ist NICHT die Richtung, in die die Kugel
-				// fliegt. Das Spiel schiebt beide Werte vorher noch durch
-				// AdjustShotVectors - nachgesehen in Player.FirearmController,
-				// wo Shot() und LauncherShot() genau das direkt vor InitiateShot
-				// tun (in 4.0.x hiessen die beiden noch method_57/method_58).
-				// Darin steckt die Sichtfeld-Entzerrung:
+				// WeaponDirection is NOT the direction in which the bullet
+				// flies. The game first pushes both values through
+				// AdjustShotVectors - looked up in Player.FirearmController,
+				// where Shot() and LauncherShot() do exactly that right before InitiateShot
+				// (in 4.0.x the two were still called method_57/method_58).
+				// The field of view un-distortion is in there:
 				//
 				//   CalculateScaleValueByFov: Lerp(1, 0.65, InverseLerp(50, 75, fov))
 				//   AdjustShotVectors:        direction.z *= RibcageScaleCurrent
 				//
-				// Bei Sichtfeld 70 ist der Faktor 0,72 - jede Winkelabweichung
-				// wird dadurch um rund das 1,4-fache groesser als WeaponDirection
-				// vermuten laesst. Wer gegen den unbereinigten Vektor regelt,
-				// regelt auf den falschen Punkt. Hier wird deshalb die
-				// spieleigene Rechnung aufgerufen statt sie nachzubauen; sie
-				// liefert gleich auch den richtigen Startpunkt der Kugel.
-				// Gemessen wird ab der MUENDUNG, nicht ab der Kamera. Vorher
-				// stand hier der Kameraort - damit steckte der Abstand zwischen
-				// Kamera und Muendung als Parallaxe mit im Winkel, und zwar um
-				// so groesser, je naeher das Ziel ist: 10 cm Versatz sind auf
-				// 10 m schon 0,57 Grad. Der Wert bestrafte also den Nahkampf,
-				// ohne dass dort etwas falsch gezielt war. FireportPosition ist
-				// der Punkt, an dem das Spiel die Kugel wirklich losschickt.
+				// At field of view 70 the factor is 0.72 - every angle deviation
+				// thereby becomes about 1.4 times larger than WeaponDirection
+				// suggests. Whoever regulates against the unadjusted vector
+				// regulates onto the wrong point. So here the
+				// game's own calculation is called instead of rebuilding it; it
+				// also returns the correct start point of the bullet.
+				// Measured from the MUZZLE, not from the camera. Previously
+				// the camera position stood here - so the distance between
+				// camera and muzzle was included in the angle as parallax, and the
+				// more so the closer the target is: a 10 cm offset is already
+				// 0.57 degrees at 10 m. So the value punished close combat
+				// without anything being aimed wrong there. FireportPosition is
+				// the point where the game really sends the bullet off.
 				start = waffe.FireportPosition;
 				try
 				{
@@ -2159,8 +2182,8 @@ namespace Zielhilfe
 				}
 				catch
 				{
-					// Sollte die Signatur sich einmal aendern, lieber roh
-					// weiterrechnen als gar nicht.
+					// Should the signature ever change, better keep computing with the raw
+					// values than not at all.
 				}
 				if (richtung.sqrMagnitude < 0.0001f)
 				{
@@ -2176,10 +2199,10 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Misst den Winkel zwischen Blickrichtung und Muendung - ohne etwas
-		/// auszugleichen. Gebraucht fuer den Hueftausgleich und die Diagnose.
-		/// Wie in Versatz: die Schussrichtung nach AdjustShotVectors, nicht das
-		/// rohe WeaponDirection.
+		/// Measures the angle between view direction and muzzle - without
+		/// compensating anything. Needed for the hip compensation and the diagnostics.
+		/// As in Versatz: the shot direction after AdjustShotVectors, not the
+		/// raw WeaponDirection.
 		/// </summary>
 		private static void Messen(Player ich, Camera kamera, out float gieren, out float nicken)
 		{
@@ -2287,15 +2310,15 @@ namespace Zielhilfe
 			return string.Join(", ", list.ToArray());
 		}
 
-		// Zuletzt WIRKLICH gefeuerte Patrone (aus Player.FirearmController.Shot),
-		// mit Waffe und Magazin, aus denen sie kam.
+		// The round REALLY fired last (from Player.FirearmController.Shot),
+		// with the weapon and magazine it came from.
 		private static Weapon _gefWaffe;
 
 		private static object _gefMagazin;
 
 		private static AmmoTemplate _gefPatrone;
 
-		/// <summary>Vom Schuss-Abgriff: diese Patrone ist gerade gefeuert worden.</summary>
+		/// <summary>From the shot tap: this round has just been fired.</summary>
 		public static void Gefeuert(Weapon w, Ammo ammo)
 		{
 			_gefWaffe = w;
@@ -2304,22 +2327,22 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Die Patrone, mit der die naechste Kugel fliegt - Grundlage fuer Fall,
-		/// Flugzeit und Durchschlag.
+		/// The round the next bullet will fly with - basis for drop,
+		/// flight time and penetration.
 		///
-		/// Bisher Weapon.CurrentAmmoTemplate (Lager, sonst Magazin.Cartridges.Last).
-		/// Im Raid vom 02.11. (Lighthouse, MP5) lieferte das nach dem ersten Schuss
-		/// AP 6.3 (v0 337), geflogen ist aber nachweislich 7N31 (v0 482): Flugzeit
-		/// bis zum Einschlag bei allen 7 Schuessen innerhalb eines Bildes zum
-		/// 7N31-Modell, AP 6.3 waere 1-2 Bilder spaeter; Fall unter der Schusslinie
-		/// im Mittel +1 cm zum 7N31-Modell. Der Fallausgleich hob dadurch auf 72 m
-		/// um 7 cm zu hoch -> Schuesse ueber den Kopf. Die Spielquellen zeigen
-		/// keinen Unterschied (gefeuert wird SingleShotData.AmmoToFire = Lager,
-		/// nachgeladen Cartridges.Last); die Ursache des Widerspruchs ist offen
-		/// und wird ueber "vorhergesagt"/"gefeuert" im Schuss-Ereignis weiter
-		/// gemessen. Bis dahin gilt: Solange Waffe und Magazin dieselben sind,
-		/// zaehlt die zuletzt WIRKLICH gefeuerte Patrone (Messung statt
-		/// Vorhersage); sonst CurrentAmmoTemplate.
+		/// Previously Weapon.CurrentAmmoTemplate (chamber, otherwise Magazin.Cartridges.Last).
+		/// In the raid of 02.11. (Lighthouse, MP5) this returned AP 6.3 (v0 337) after the first
+		/// shot, but what flew was demonstrably 7N31 (v0 482): flight time
+		/// to impact for all 7 shots within one frame of the
+		/// 7N31 model, AP 6.3 would be 1-2 frames later; drop below the line of fire
+		/// on average +1 cm from the 7N31 model. So the drop compensation raised by
+		/// 7 cm too high at 72 m -> shots over the head. The game sources show
+		/// no difference (what is fired is SingleShotData.AmmoToFire = chamber,
+		/// what is reloaded is Cartridges.Last); the cause of the contradiction is open
+		/// and continues to be measured via "vorhergesagt"/"gefeuert" in the shot
+		/// event. Until then: as long as weapon and magazine are the same,
+		/// the round REALLY fired last counts (measurement instead of
+		/// prediction); otherwise CurrentAmmoTemplate.
 		/// </summary>
 		public static AmmoTemplate Patrone(Player ich, out Weapon w)
 		{
@@ -2330,7 +2353,7 @@ namespace Zielhilfe
 			}
 			try
 			{
-				if ((object)w == _gefWaffe && _gefPatrone != null && (object)w.GetCurrentMagazine() == _gefMagazin)
+				if (Spiel.Gleich(w, _gefWaffe) && _gefPatrone != null && Spiel.Gleich(w.GetCurrentMagazine(), _gefMagazin))
 				{
 					return _gefPatrone;
 				}
@@ -2342,7 +2365,7 @@ namespace Zielhilfe
 			}
 		}
 
-		/// <summary>Weapon.CurrentAmmoTemplate, nur fuer die Diagnose (Vorhersage des Spiels).</summary>
+		/// <summary>Weapon.CurrentAmmoTemplate, only for the diagnostics (the game's prediction).</summary>
 		public static AmmoTemplate Vorhersage(Player ich)
 		{
 			try
@@ -2356,13 +2379,13 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Ist dieser Bot mir gegenueber feindlich? Die Spiellogik selbst
-		/// (BotsGroup.cs): als Verbuendeter gefuehrt (IsAlly) = nein; schon als
-		/// Feind eingetragen (IsEnemy, z. B. nach Beschuss) = ja; sonst die
-		/// Grundhaltung IsPlayerEnemy (Seite, Karma/HostileScavs, Boss-Treue,
-		/// Freund-/Warn-/Feindtypen, Mark of Unknown). Ohne Bot-Gehirn (kein
-		/// BotOwner/BotsGroup) gilt er als feindlich - lieber helfen als einen
-		/// echten Gegner uebergehen.
+		/// Is this bot hostile towards me? The game logic itself
+		/// (BotsGroup.cs): listed as ally (IsAlly) = no; already entered as
+		/// enemy (IsEnemy, e.g. after being shot at) = yes; otherwise the
+		/// basic attitude IsPlayerEnemy (side, karma/HostileScavs, boss loyalty,
+		/// friendly/warn/enemy types, Mark of Unknown). Without a bot brain (no
+		/// BotOwner/BotsGroup) it counts as hostile - better to help than to
+		/// pass over a real opponent.
 		/// </summary>
 		public static bool IstFeind(Player p, Player ich)
 		{
@@ -2373,8 +2396,8 @@ namespace Zielhilfe
 				{
 					return true;
 				}
-				// Ueber object gecastet: die direkte Umwandlung Player -> IPlayer
-				// verlangte zur Bauzeit die Dissonance-Assembly (Basis-Schnittstelle).
+				// Cast via object: the direct conversion Player -> IPlayer
+				// required the Dissonance assembly at build time (base interface).
 				IPlayer selbst = (IPlayer)(object)ich;
 				if (gruppe.IsAlly(selbst))
 				{
@@ -2384,12 +2407,100 @@ namespace Zielhilfe
 				{
 					return true;
 				}
-				return gruppe.IsPlayerEnemy(selbst);
+				return Grundhaltung(gruppe, ich);
 			}
 			catch
 			{
 				return true;
 			}
+		}
+
+		// 5.0-CHECK: BotsGroup.IsPlayerEnemy and BotSettings.IsPlayerEnemy no longer
+		// exist. Rebuilt from the 4.1 method bodies with the values that
+		// 5.0 still has - whether the game today determines the basic attitude the same
+		// way can only be checked in a raid. The human is never an
+		// AI, so the AI branch is omitted.
+		private static bool Grundhaltung(BotsGroup gruppe, Player ich)
+		{
+			BotSettings einstellungen = gruppe._initialBot.Settings;
+			BotGlobalsMindSettings denken = gruppe._initialBotMindSettings;
+			bool laut = LautVorgaben(einstellungen, ich.Side);
+			bool feind = false;
+			switch (ich.Side)
+			{
+			case EPlayerSide.Usec:
+				feind = laut || gruppe.IsPlayerBadUsec(ich);
+				break;
+			case EPlayerSide.Bear:
+				feind = laut;
+				break;
+			case EPlayerSide.Savage:
+				feind = ich.Loyalty.HostileScavs;
+				if (laut)
+				{
+					feind = !gruppe.InitialBotType.IsBoss() || ich.Loyalty == null || feind
+						|| !ich.Loyalty.BossNoAttack || denken.BOSS_IGNORE_LOYALTY;
+				}
+				break;
+			}
+			if (denken.CHECK_MARK_OF_UNKNOWS && (ich.Side == EPlayerSide.Usec || ich.Side == EPlayerSide.Bear)
+				&& gruppe.GroupMarkOfUnknown.HasMarkOfUnknown(ich))
+			{
+				feind = false;
+			}
+			return feind;
+		}
+
+		/// <summary>What the backend or the bot setting says about the side
+		/// (formerly BotSettings.IsPlayerEnemy).</summary>
+		private static bool LautVorgaben(BotSettings einstellungen, EPlayerSide seite)
+		{
+			if (seite != EPlayerSide.Usec && seite != EPlayerSide.Bear && seite != EPlayerSide.Savage)
+			{
+				return false;
+			}
+			AdditionalHostilitySettings eigene = null;
+			var alle = Singleton<IBotGame>.Instance.BotsController.BotLocationModifier.AdditionalHostilitySettings;
+			if (alle != null)
+			{
+				foreach (AdditionalHostilitySettings a in alle)
+				{
+					if (a.BotRole == einstellungen._role)
+					{
+						eigene = a;
+						break;
+					}
+				}
+			}
+			BotGlobalsMindSettings denken = einstellungen.FileSettings.Mind;
+			EWarnBehaviour vorgabe = (seite == EPlayerSide.Usec) ? denken.DEFAULT_USEC_BEHAVIOUR
+				: (seite == EPlayerSide.Bear) ? denken.DEFAULT_BEAR_BEHAVIOUR : denken.DEFAULT_SAVAGE_BEHAVIOUR;
+			bool zufall = false;
+			if (eigene != null)
+			{
+				EWarnBehaviour verhalten = (seite == EPlayerSide.Usec) ? eigene.UsecPlayerBehaviour
+					: (seite == EPlayerSide.Bear) ? eigene.BearPlayerBehaviour : eigene.SavagePlayerBehaviour;
+				if (verhalten.HasFlag(EWarnBehaviour.AlwaysFriends) || verhalten.HasFlag(EWarnBehaviour.Neutral)
+					|| verhalten.HasFlag(EWarnBehaviour.Warn))
+				{
+					return false;
+				}
+				if (verhalten.HasFlag(EWarnBehaviour.AlwaysEnemies))
+				{
+					return true;
+				}
+				if (verhalten.HasFlag(EWarnBehaviour.ChancedEnemies))
+				{
+					int chance = (seite == EPlayerSide.Usec) ? eigene.UsecEnemyChance
+						: (seite == EPlayerSide.Bear) ? eigene.BearEnemyChance : eigene.SavageEnemyChance;
+					zufall = UnityEngine.Random.Range(0, 100) < chance;
+					if (seite == EPlayerSide.Bear)
+					{
+						return zufall;
+					}
+				}
+			}
+			return vorgabe.HasFlag(EWarnBehaviour.AlwaysEnemies) || zufall;
 		}
 
 		public static bool IstScav(Player p)
@@ -2462,17 +2573,17 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Welche Trefferbox am Kopf angezielt wird.
+	/// Which hitbox on the head is aimed at.
 	///
-	/// Der Kopf ist im Spiel keine einzige Box, sondern sieben:
+	/// In the game the head is not a single box but seven:
 	/// HeadCommon, ParietalHead, BackHead, Ears, Eyes, Jaw, NeckFront, NeckBack
-	/// (Aufzaehlung EBodyPartColliderType). Alle zaehlen als Koerperteil "Head",
-	/// unterscheiden sich aber in Panzerung und Lage.
+	/// (enum EBodyPartColliderType). All count as body part "Head",
+	/// but differ in armor and position.
 	///
-	/// "Knochen" ist der alte Weg: Kopfknochen plus fester Hoehenversatz.
-	/// Der Versatz zeigt in WELTkoordinaten nach oben und dreht sich nicht mit
-	/// dem Kopf mit - liegt der Gegner oder lehnt er, rutscht der Zielpunkt
-	/// vom Kopf herunter. Die Trefferboxen haben dieses Problem nicht.
+	/// "Bone" is the old way: head bone plus a fixed height offset.
+	/// The offset points up in WORLD coordinates and does not rotate with
+	/// the head - if the opponent lies down or leans, the aim point slips
+	/// off the head. The hitboxes do not have this problem.
 	/// </summary>
 	internal enum Kopfbox
 	{
@@ -2483,22 +2594,22 @@ namespace Zielhilfe
 		Skull
 	}
 	/// <summary>
-	/// Entscheidet, ob ein Hindernis den SCHUSS blockiert - nicht nur die Sicht.
+	/// Decides whether an obstacle blocks the SHOT - not just the sight.
 	///
-	/// Glas, Maschendraht, Gitter, hohes Gras, Pappe: all das haelt den
-	/// Sichtstrahl auf, die Kugel aber nicht. Ohne diese Unterscheidung
-	/// sortiert die Zielhilfe Gegner hinter einer Fensterscheibe aus,
-	/// obwohl man sie problemlos erschiessen kann.
+	/// Glass, chain link fence, grating, tall grass, cardboard: all of this stops the
+	/// sight ray, but not the bullet. Without this distinction
+	/// the aim assist sorts out opponents behind a window pane,
+	/// although you can shoot them without any problem.
 	///
-	/// Die Bewertung kommt aus dem Spiel selbst: Jeder beschiessbare Kollider
-	/// traegt einen BallisticCollider mit Materialart und Durchschusswerten
-	/// (PenetrationChance, PenetrationLevel). Wir raten also nicht, sondern
-	/// lesen ab.
+	/// The evaluation comes from the game itself: every shootable collider
+	/// carries a BallisticCollider with material type and penetration values
+	/// (PenetrationChance, PenetrationLevel). So we do not guess, but
+	/// read it off.
 	/// </summary>
 	internal static class Durchschuss
 	{
-		// Materialien, durch die man SIEHT und SCHIESST. Bei denen ist die
-		// Sache unabhaengig von den Zahlenwerten klar.
+		// Materials you can SEE and SHOOT through. For these the
+		// matter is clear regardless of the numbers.
 		private static readonly HashSet<MaterialType> Durchsichtig =
 			new HashSet<MaterialType>
 			{
@@ -2510,17 +2621,17 @@ namespace Zielhilfe
 				MaterialType.GenericSoft
 			};
 
-		// Ab 1.4.7 (Meldung 09.11.: "Der Aim Assist soll nicht durch verdeckte
-		// Hindernisse schiessen"): was das AUGE durchlaesst. Nicht mehr dabei:
-		// Fabric, Cardboard, GarbagePaper, GenericSoft (Planen, Stoff, Kartons,
-		// Muell - undurchsichtig, auch wenn die Kugel durchgeht). GlassVisor sitzt
-		// nur an Helmen, also an einem Koerper - der verdeckt ohnehin.
-		// GrassHigh wertet SichtlinieRechnen nach Tiefe (Laub), GrassLow ist
-		// bodennahes Gras (verdeckt nie, wie im Laub-Modell von 1.4.6).
-		// Nicht im Strahl: die Ebene "TransparentCollider" - die Bots sehen durch
-		// sie hindurch (LookSensor-Maske HighPolyWithTerrainMaskAI = Terrain |
-		// HighPolyCollider | Grass | Foliage), das Spiel fuehrt sie also selbst
-		// als durchsichtig.
+		// Since 1.4.7 (report 09.11.: "The aim assist should not shoot through
+		// covering obstacles"): what the EYE lets through. No longer included:
+		// Fabric, Cardboard, GarbagePaper, GenericSoft (tarps, cloth, boxes,
+		// trash - opaque, even if the bullet goes through). GlassVisor only sits
+		// on helmets, so on a body - which covers anyway.
+		// GrassHigh is judged by SichtlinieRechnen by depth (Laub), GrassLow is
+		// grass near the ground (never covers, as in the foliage model of 1.4.6).
+		// Not in the ray: the layer "TransparentCollider" - the bots see through
+		// it (LookSensor mask HighPolyWithTerrainMaskAI = Terrain |
+		// HighPolyCollider | Grass | Foliage), so the game itself treats it
+		// as see-through.
 		private static readonly HashSet<MaterialType> OptischDurchsichtig =
 			new HashSet<MaterialType>
 			{
@@ -2529,11 +2640,11 @@ namespace Zielhilfe
 				MaterialType.GrassHigh, MaterialType.GrassLow
 			};
 
-		/// <summary>Sicht rein optisch ("Only visible targets ...")?</summary>
+		/// <summary>Sight purely optical ("Only visible targets ...")?</summary>
 		public static bool NurOptisch => Einstellungen.NurOptisch != null && Einstellungen.NurOptisch.Value;
 
-		// Milchglas: dieselbe Materialart Glass, erkennbar nur am Namen des
-		// Render-Materials/Shaders. Je Kollider einmal ermittelt ("" = klar).
+		// Frosted glass: the same material type Glass, recognizable only by the name of the
+		// render material/shader. Determined once per collider ("" = clear).
 		private static readonly Dictionary<Collider, string> _milchig = new Dictionary<Collider, string>(256);
 
 		private static readonly string[] MilchWoerter = { "frost", "milk", "matt", "opaque", "frozen", "privacy" };
@@ -2551,9 +2662,9 @@ namespace Zielhilfe
 			treffer = "";
 			try
 			{
-				// Nur Renderer am Kollider selbst oder die Scheibe des Fensters
-				// (WindowBreaker.Renderer) - nicht die des Elternobjekts, das waere
-				// oft der Rahmen.
+				// Only renderers on the collider itself or the pane of the window
+				// (WindowBreaker.Renderer) - not those of the parent object, that would often
+				// be the frame.
 				treffer = MilchigIn(c.GetComponent<Renderer>());
 				if (treffer.Length == 0 && b != null && b.gameObject != c.gameObject)
 				{
@@ -2616,17 +2727,17 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Wahr, wenn die Kugel durch dieses Hindernis geht.
+		/// True if the bullet goes through this obstacle.
 		///
-		/// Der Grund kommt als out-Wert zurueck und NICHT ueber ein gemeinsames
-		/// Feld: frueher stand dort der Text des zuletzt untersuchten Kolliders,
-		/// auch wenn die Pruefung vorher ausgestiegen war. Die Diagnose paarte
-		/// dadurch Namen und Material falsch.
+		/// The reason is returned as an out value and NOT via a shared
+		/// field: previously it held the text of the last examined collider,
+		/// even if the check had exited earlier. The diagnostics thereby paired
+		/// names and material wrongly.
 		/// </summary>
-		// Die Ebenen, auf denen das Spiel Geschosse rechnen laesst. Abgelesen
-		// an LayerMaskClass: HighPolyWithTerrainMask | HitCollider, dazu
-		// Tueren, Spieler und Leichen. Alles andere - Sichtbarkeitswuerfel,
-		// KI-Sperren, Wegfindungshelfer - haelt keine Kugel auf.
+		// The layers on which the game computes projectiles. Read off
+		// LayerMaskClass: HighPolyWithTerrainMask | HitCollider, plus
+		// doors, players and corpses. Everything else - visibility cubes,
+		// AI barriers, pathfinding helpers - stops no bullet.
 		private static int _ebenen = -1;
 
 		private static readonly string[] EbenenNamen =
@@ -2652,26 +2763,26 @@ namespace Zielhilfe
 						m |= 1 << e;
 					}
 				}
-				// Findet sich keine einzige - dann lieber alles pruefen als
-				// blind durch Waende zielen.
+				// If not a single one is found - then rather check everything than
+				// aim blindly through walls.
 				_ebenen = ((m != 0) ? m : (-1));
 			}
 			return _ebenen;
 		}
 
 		/// <param name="nurDurchsichtig">
-		/// AFK-Wache (ab 1.4.3): nur Durchsichtiges (Glas, Maschendraht, Gitter, Gras,
-		/// Stoff, Pappe ...) zaehlt als frei, nicht "durchschlagbar nach Spielregel".
-		/// Gemessen am Raid 08.11. (Streets, 5,56 mm Pen 53): die Regel nannte MetalThin
-		/// (Level 4) und Plastic (Level 1) 100 % durchschlagbar, WoodThick (Level 25) 95 %;
-		/// danach getroffen wurde das Ziel in allen Aufzeichnungen nur bei 16 % (MetalThin,
-		/// 67 Schuesse), 18 % (WoodThick, 45) und 0 % (Plastic, 32) - Splitterung,
-		/// Ablenkung und mehrere Wandlagen (Auto, Muelltonne) rechnet die Regel nicht.
-		/// Fabric dagegen 77 % (22). Die normale Zielhilfe bleibt bei der Spielregel.
+		/// AFK watch (since 1.4.3): only see-through things (glass, chain link, grates, grass,
+		/// cloth, cardboard ...) count as clear, not "penetrable by game rule".
+		/// Measured on the raid of 08.11. (Streets, 5.56 mm Pen 53): the rule called MetalThin
+		/// (level 4) and Plastic (level 1) 100 % penetrable, WoodThick (level 25) 95 %;
+		/// after that the target was hit across all recordings in only 16 % (MetalThin,
+		/// 67 shots), 18 % (WoodThick, 45) and 0 % (Plastic, 32) - the rule does not
+		/// compute fragmentation, deflection and multiple wall layers (car, trash can).
+		/// Fabric on the other hand 77 % (22). The normal aim assist keeps the game rule.
 		/// </param>
 		/// <param name="optisch">
-		/// Ab 1.4.7: Sicht fuer das AUGE (OptischDurchsichtig, Milchglas verdeckt);
-		/// Durchschlag zaehlt dann nicht. Hat Vorrang vor nurDurchsichtig.
+		/// Since 1.4.7: sight for the EYE (OptischDurchsichtig, frosted glass covers);
+		/// penetration does not count then. Takes precedence over nurDurchsichtig.
 		/// </param>
 		public static bool Durchlaessig(Collider c, out string grund, bool nurDurchsichtig = false, bool optisch = false)
 		{
@@ -2694,15 +2805,15 @@ namespace Zielhilfe
 				}
 				if (b == null)
 				{
-					// Ebene mitschreiben: nur so laesst sich hinterher sagen,
-					// ob das Hindernis echt war oder nur ein Hilfsobjekt.
+					// Log the layer: only then can one tell afterwards
+					// whether the obstacle was real or just a helper object.
 					grund = "no ballistic collider, layer " + LayerMask.LayerToName(c.gameObject.layer);
 					return false;
 				}
 				if (b is BodyPartCollider)
 				{
-					// Ein Koerper ist nie "durchlaessig" - sonst zielt die Hilfe
-					// durch den Kameraden vor dem Gegner hindurch.
+					// A body is never "penetrable" - otherwise the assist aims
+					// through the teammate standing in front of the enemy.
 					grund = "body";
 					return false;
 				}
@@ -2736,12 +2847,12 @@ namespace Zielhilfe
 					grund = $"{m} blocks (AFK guard: only see-through material counts as clear)";
 					return false;
 				}
-				// Spielregel (BallisticCollider.IsPenetrated): durchschlagen nur, wenn
-				// PenetrationChance > 0 UND Durchschlagskraft der Patrone >
-				// PenetrationLevel; dann mit Wahrscheinlichkeit
-				// PenetrationChanceObstacle der Patrone + PenetrationChance.
-				// Bisher galt alles mit PenetrationChance >= Schwelle als frei -
-				// unabhaengig von der eigenen Patrone (Holz-/Blechwand bei 9 mm).
+				// Game rule (BallisticCollider.IsPenetrated): penetrate only if
+				// PenetrationChance > 0 AND the cartridge's penetration power >
+				// PenetrationLevel; then with probability
+				// PenetrationChanceObstacle of the cartridge + PenetrationChance.
+				// Previously anything with PenetrationChance >= threshold counted as clear -
+				// regardless of one's own cartridge (wood/sheet metal wall with 9 mm).
 				AmmoTemplate patrone = null;
 				try
 				{
@@ -2772,7 +2883,7 @@ namespace Zielhilfe
 			}
 		}
 
-		/// <summary>Materialart des Kolliders (BallisticCollider), falls vorhanden.</summary>
+		/// <summary>Material type of the collider (BallisticCollider), if present.</summary>
 		public static bool Material(Collider c, out MaterialType m)
 		{
 			m = default(MaterialType);
@@ -2794,38 +2905,38 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Buesche und Laub als Sichthindernis (ab 1.4.6).
+	/// Bushes and foliage as a sight obstacle (since 1.4.6).
 	///
-	/// Meldung 09.11.: "Die Zielhilfe aimt auch durch Bueche, wo ich den Gegner
-	/// nicht sehen kann." Der Sichtstrahl lief nur ueber die Kugel-Ebenen
-	/// (Durchschuss.Ebenenmaske) und ignorierte Trigger - Buesche sind aber
-	/// TreeInteractive-Objekte mit TRIGGER-Kollidern auf der Ebene "Foliage"
+	/// Report of 09.11.: "The aim assist also aims through bushes, where I cannot
+	/// see the enemy." The sight ray only ran over the bullet layers
+	/// (Durchschuss.Ebenenmaske) and ignored triggers - but bushes are
+	/// TreeInteractive objects with TRIGGER colliders on the "Foliage" layer
 	/// (TreeInteractive: OnTriggerEnter/Stay -> AIData.StayInTree ->
-	/// FoliageIntersectionSystem "triggerCollider"). Doppelt unsichtbar.
+	/// FoliageIntersectionSystem "triggerCollider"). Doubly invisible.
 	///
-	/// Die Bots machen es so (Assembly-CSharp):
+	/// The bots do it like this (Assembly-CSharp):
 	///  - LookSensor.Mask = LayersMaskController.HighPolyWithTerrainMaskAI
 	///    = Terrain | HighPolyCollider | Grass | Foliage,
-	///  - EnemyPartVision.DoCastAndCacheObstacles: Physics.Linecast mit dieser
-	///    Maske (Trigger zaehlen, queriesHitTriggers bleibt beim Unity-Standard),
-	///    Treffer auf Foliage -> ELookObstacleType.Tree, auf Grass -> Grass,
-	///  - ProcessVisionObstacles: Tree = Laenge der Strecke IN der Kugel
-	///    (SphereIntersectionLength), Grass pauschal 0,6 m; method_7 macht daraus
-	///    die Sicht: (1 - d/MAX_VISION_GRASS_METERS)/(1 + 1,5 d), ab
-	///    d >= MAX_VISION_GRASS_METERS (0,4-0,8 m in den Bot-Daten) sieht der Bot nichts.
-	/// Hier genauso: Strecke im Laub messen, ab "Foliage depth that hides" gilt
-	/// der Punkt als verdeckt. Grass-Ebene (bodennahes Gras) NICHT - bei den Bots
-	/// verdeckt sie nie ganz (0,6 m < 0,8 m), und Kaan soll nicht an jedem
-	/// Grasbueschel die Hilfe verlieren. Dazu Kugel-Kollider aus Material
-	/// GrassHigh (zaehlt fuer die Kugel als durchlaessig, fuer das Auge nicht).
+	///  - EnemyPartVision.DoCastAndCacheObstacles: Physics.Linecast with this
+	///    mask (triggers count, queriesHitTriggers stays at the Unity default),
+	///    a hit on Foliage -> ELookObstacleType.Tree, on Grass -> Grass,
+	///  - ProcessVisionObstacles: Tree = length of the path INSIDE the sphere
+	///    (SphereIntersectionLength), Grass a flat 0.6 m; method_7 turns this into
+	///    sight: (1 - d/MAX_VISION_GRASS_METERS)/(1 + 1.5 d), from
+	///    d >= MAX_VISION_GRASS_METERS (0.4-0.8 m in the bot data) the bot sees nothing.
+	/// Same here: measure the path in foliage, from "Foliage depth that hides" on
+	/// the point counts as covered. The Grass layer (low ground grass) NOT - for the bots
+	/// it never covers completely (0.6 m < 0.8 m), and Kaan should not lose
+	/// the assist at every tuft of grass. In addition, bullet colliders of material
+	/// GrassHigh (penetrable for the bullet, not for the eye).
 	/// </summary>
 	internal static class Laub
 	{
 		private static int _maske = -1;
 
-		private static readonly RaycastHit[] _treffer = new RaycastHit[32];
+		private static readonly Il2CppStructArray<RaycastHit> _treffer = new Il2CppStructArray<RaycastHit>(32);
 
-		// Strecken [von, bis] auf dem Strahl, die im Laub liegen.
+		// Segments [from, to] on the ray that lie in foliage.
 		private static readonly float[] _von = new float[48];
 
 		private static readonly float[] _bis = new float[48];
@@ -2850,11 +2961,11 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Strecke des Strahls IN diesem Kollider merken: Eintritt aus dem
-		/// Strahltreffer, Austritt per Rueckwaertsstrahl vom Zielpunkt aus
-		/// (trifft er nicht, liegt der Zielpunkt im Kollider - der Gegner steckt
-		/// im Busch). Beginnt der Strahl im Kollider (eigener Busch), meldet
-		/// Unity keinen Treffer: der eigene Busch verdeckt also nicht.
+		/// Remember the ray's path INSIDE this collider: entry from the
+		/// ray hit, exit via a backward ray from the target point
+		/// (if it does not hit, the target point lies inside the collider - the enemy is
+		/// in the bush). If the ray starts inside the collider (own bush), Unity
+		/// reports no hit: so one's own bush does not cover.
 		/// </summary>
 		public static void Merken(Collider c, float eintritt, Vector3 punkt, Vector3 richtung, float laenge)
 		{
@@ -2882,9 +2993,9 @@ namespace Zielhilfe
 			_anzahl++;
 		}
 
-		/// <summary>Laub-Kollider auf der Strecke dazunehmen (EIN Strahl, Trigger zaehlen).</summary>
+		/// <summary>Add foliage colliders along the path (ONE ray, triggers count).</summary>
 		public static void Strahl(Vector3 start, Vector3 richtung, float laenge, Vector3 punkt, Player ziel,
-								  HashSet<Collider> zielKollider, Transform zielWurzel, ref string name)
+								  Il2CppSystem.Collections.Generic.HashSet<Collider> zielKollider, Transform zielWurzel, ref string name)
 		{
 			int maske = Maske();
 			if (maske == 0)
@@ -2908,10 +3019,10 @@ namespace Zielhilfe
 			}
 		}
 
-		/// <summary>Gesamtlaenge im Laub (ueberlappende Kugeln eines Busches nur einmal).</summary>
+		/// <summary>Total length in foliage (overlapping spheres of one bush only once).</summary>
 		public static float Tiefe()
 		{
-			// Einfuegesortierung nach Eintritt - es sind nur wenige.
+			// Insertion sort by entry - there are only a few.
 			for (int i = 1; i < _anzahl; i++)
 			{
 				float v = _von[i], b = _bis[i];
@@ -2968,51 +3079,51 @@ namespace Zielhilfe
 
 		public static float LetzterFall;
 
-		// Auf weite Distanz entscheidend und bisher unsichtbar: Zielentfernung
-		// und die Einschiessentfernung des Glases. Stimmt die zweite nicht,
-		// rechnet der Fallausgleich systematisch falsch.
+		// Decisive at long range and invisible until now: target distance
+		// and the zeroing distance of the optic. If the latter is wrong,
+		// the drop compensation is systematically off.
 		public static float LetzteEntfernung;
 
 		public static int LetzteEinschiessung;
 
-		// Rohwerte der Flugbahn-Rechnung. Damit laesst sich nachpruefen, ob der
-		// Betrag des Fallausgleichs stimmt - bei einem fest eingeschossenen Glas
-		// ist er nicht abschaltbar, also muss er richtig sein.
+		// Raw values of the trajectory calculation. They allow checking whether the
+		// amount of drop compensation is right - on a fixed-zero optic
+		// it cannot be switched off, so it must be correct.
 		public static float FallBeiZiel;
 
 		public static float FallBeiEinschuss;
 
 		public static float Muendungstempo;
 
-		// Wie viel die Nullung noch beitraegt: 1 = voll (Glas fuehrt),
-		// 0 = gar nicht (Muendung wird auf den Zielpunkt gedreht).
+		// How much the zeroing still contributes: 1 = full (optic leads),
+		// 0 = not at all (muzzle is turned onto the target point).
 		public static float NullungWirkt = 1f;
 
 		public static Vector3 LetztesTempo;
 
 		public static float LetzterWechsel;
 
-		// Nur Diagnose (Einschlag-Aufzeichnung): was MitVorhalt im letzten
-		// Aufruf wirklich angewandt hat. Wirkt nicht auf die Rechnung.
+		// Diagnostics only (impact recording): what MitVorhalt actually applied
+		// in the last call. Does not affect the calculation.
 		public static Player VorhaltZiel;
 
 		public static int VorhaltBild = -99;
 
-		/// <summary>Angewandter Vorhalt (m, Welt) samt Bildverzug, ohne Fallausgleich.</summary>
+		/// <summary>Applied lead (m, world) including frame lag, without drop compensation.</summary>
 		public static Vector3 VorhaltVektor;
 
-		/// <summary>Geglaettetes Tempo, aus dem der Vorhalt gerechnet wurde (m/s, Welt).</summary>
+		/// <summary>Smoothed velocity from which the lead was computed (m/s, world).</summary>
 		public static Vector3 VorhaltTempoGl;
 
-		/// <summary>Momentanes Tempo des Ziels (Player.Velocity) im selben Bild.</summary>
+		/// <summary>Instantaneous velocity of the target (WirklichesTempo) in the same frame.</summary>
 		public static Vector3 VorhaltTempoRoh;
 
 		public static float VorhaltFlugzeit;
 
-		/// <summary>Angewandter Fallausgleich (m, Welt-y) in diesem Aufruf.</summary>
+		/// <summary>Applied drop compensation (m, world y) in this call.</summary>
 		public static float VorhaltFall;
 
-		/// <summary>Punkt ohne Vorhalt und ohne Fall (Box/Zonenpunkt), fuer den Bezug.</summary>
+		/// <summary>Point without lead and without drop (box/zone point), for reference.</summary>
 		public static Vector3 VorhaltBasis;
 
 		public static Vector3 Koerper(Player p)
@@ -3032,7 +3143,7 @@ namespace Zielhilfe
 		public static Vector3 Becken(Player p)
 		{
 			PlayerBones playerBones = p?.PlayerBones;
-			// Wie die Zonenwahl (Pelvis.Original) - dann trifft die Ablage je Bild.
+			// Like the zone selection (Pelvis.Original) - then the offset matches every frame.
 			Transform pb = playerBones?.Pelvis?.Original;
 			if (pb != null)
 			{
@@ -3041,8 +3152,8 @@ namespace Zielhilfe
 			return (p != null) ? p.Position : Vector3.zero;
 		}
 
-		// Hebung ueber dem Kopfknochen fuer den Rueckfall ohne Kopfbox (frueher
-		// der Regler "Kopf-Hoehenkorrektur in Metern", Standard 0,12 m).
+		// Raise above the head bone for the fallback without a head box (formerly
+		// the slider "Kopf-Hoehenkorrektur in Metern", default 0.12 m).
 		private const float KopfknochenHebung = 0.12f;
 
 		public static Vector3 Fuer(Player p)
@@ -3072,15 +3183,15 @@ namespace Zielhilfe
 			default:
 				if (Trefferbox(playerBones, Einstellungen.Kopfziel.Value, out var boxmitte, out var boxname))
 				{
-					// Die Mitte der echten Trefferbox - also genau der Koerper, mit dem
-					// das Spiel den Treffer verrechnet. Dreht sich mit dem Kopf mit.
+					// The center of the real hitbox - that is, exactly the body with which
+					// the game resolves the hit. Rotates along with the head.
 					result = boxmitte;
 					LetzteQuelle = boxname + $"+{result.y - p.Position.y:0.00}m";
 				}
 				else if (playerBones.Head != null)
 				{
-					// Rueckfall nur, wenn KEINE Kopfbox gefunden wurde: Kopfknochen
-					// (sitzt am Halsansatz) plus feste Hebung.
+					// Fallback only if NO head box was found: head bone
+					// (sits at the base of the neck) plus fixed raise.
 					result = playerBones.Head.position + Vector3.up * KopfknochenHebung;
 					LetzteQuelle = $"Head+{result.y - p.Position.y:0.00}m";
 				}
@@ -3094,9 +3205,9 @@ namespace Zielhilfe
 			return result;
 		}
 
-		// Rueckfallketten. Fehlt die gewuenschte Box an einem Modell, wird der
-		// Reihe nach die naechstbeste genommen - lieber eine andere Kopfbox als
-		// zurueck auf den Knochen mit seinem Schaetzversatz.
+		// Fallback chains. If the desired box is missing on a model, the next best
+		// one in order is taken - rather another head box than
+		// back to the bone with its estimated offset.
 		private static readonly EBodyPartColliderType[] KetteKopfmitte =
 		{
 			EBodyPartColliderType.HeadCommon, EBodyPartColliderType.ParietalHead,
@@ -3121,19 +3232,19 @@ namespace Zielhilfe
 			EBodyPartColliderType.Eyes
 		};
 
-		// Alle Kopfboxen, nach Vorliebe geordnet: zuerst die grosse Kopfbox,
-		// dann der Rest. Hals zuletzt - er zaehlt zwar zum Kopf, ist aber die
-		// schmalste Stelle.
+		// All head boxes, ordered by preference: first the large head box,
+		// then the rest. Neck last - it does count as head, but is the
+		// narrowest spot.
 		//
-		// Frueher stand Eyes vorn, mit der Begruendung "am seltensten vom Helm
-		// gedeckt". Das war falsch, und zwar doppelt:
-		//   - Der Panzerungsanteil am Schaden ist dadurch NICHT gesunken
-		//     (34 % vorher, 36 % nachher) - die Begruendung traegt nicht.
-		//   - Eyes liegt 11 cm VOR dem Kopfknochen, also an der Gesichts-
-		//     oberflaeche. HeadCommon liegt 6 cm entfernt, mitten im Kopf.
-		//     Steht der Gegner nicht frontal, zielt Eyes auf den Rand der
-		//     Trefferbox oder daneben. Am 13.09.2026 gemessen: 345 von 348
-		//     Zielpunkten waren Eyes, Muendungsfehler 0,507° statt 0,335°.
+		// Eyes used to be first, on the grounds "least often covered
+		// by the helmet". That was wrong, and doubly so:
+		//   - The armor share of damage did NOT drop because of it
+		//     (34 % before, 36 % after) - the reasoning does not hold.
+		//   - Eyes lies 11 cm IN FRONT of the head bone, that is at the face
+		//     surface. HeadCommon is 6 cm away, in the middle of the head.
+		//     If the enemy is not facing head-on, Eyes aims at the edge of the
+		//     hitbox or past it. Measured on 13.09.2026: 345 of 348
+		//     aim points were Eyes, muzzle error 0.507° instead of 0.335°.
 		internal static readonly EBodyPartColliderType[] AlleKopfboxen =
 		{
 			EBodyPartColliderType.HeadCommon, EBodyPartColliderType.Eyes,
@@ -3158,30 +3269,30 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Liefert die Mitte der gewuenschten Kopf-Trefferbox.
+		/// Returns the center of the desired head hitbox.
 		///
-		/// Warum das besser ist als der Kopfknochen: Der Knochen sitzt am
-		/// Halsansatz, deshalb brauchte es frueher einen Hoehenversatz - und der
-		/// zeigte in WELTkoordinaten nach oben, drehte sich also nicht mit dem
-		/// Kopf mit. Bei liegenden, lehnenden oder nach oben schauenden Gegnern
-		/// rutschte der Zielpunkt dadurch vom Kopf herunter.
+		/// Why this is better than the head bone: the bone sits at the
+		/// base of the neck, which is why a height offset used to be needed - and it
+		/// pointed upward in WORLD coordinates, so it did not rotate with the
+		/// head. For enemies lying, leaning or looking up,
+		/// the aim point thereby slid down off the head.
 		///
-		/// PlayerBones fuehrt die Boxen selbst in BodyPartCollidersDictionary,
-		// Letzte angewandte Verschiebung nach oben, fuer die Diagnose.
+		/// PlayerBones keeps the boxes itself in BodyPartCollidersDictionary,
+		// Last applied upward shift, for diagnostics.
 		public static float LetzteBoxhebung;
 
-		// Abstand zwischen Kamera und Feuerpunkt - genau der Betrag, um den
-		// der Zielwinkel frueher danebenlag.
+		// Distance between camera and fireport - exactly the amount by which
+		// the aim angle used to be off.
 		public static float LetzteParallaxe;
 
 		/// <summary>
-		/// Der Zielpunkt INNERHALB einer Trefferbox.
+		/// The aim point INSIDE a hitbox.
 		///
-		/// Bisher wurde schlicht box.Center genommen, also die Mitte des
-		/// Kolliders. Die liegt bei der Kopfbox aber auf Kinnhoehe - im Bild
-		/// sass das Fadenkreuz sichtbar am unteren Rand des Kopfes. Jetzt
-		/// wird ein Anteil der Boxhoehe daraufgelegt: 0,5 waere die alte
-		/// Mitte, 1 die Oberkante.
+		/// Previously box.Center was simply taken, that is the center of the
+		/// collider. For the head box, however, that is at chin height - on screen
+		/// the crosshair sat visibly at the lower edge of the head. Now
+		/// a fraction of the box height is added on top: 0.5 would be the old
+		/// center, 1 the top edge.
 		/// </summary>
 		private static Vector3 BoxPunkt(BodyPartCollider box)
 		{
@@ -3198,7 +3309,7 @@ namespace Zielhilfe
 				float hoehe = c.bounds.size.y;
 				if (hoehe <= 0.001f || hoehe > 1f)
 				{
-					// Unplausibel - dann lieber nichts verschieben.
+					// Implausible - then rather shift nothing.
 					LetzteBoxhebung = 0f;
 					return mitte;
 				}
@@ -3213,13 +3324,13 @@ namespace Zielhilfe
 			return mitte;
 		}
 
-		/// und BodyPartCollider.Center liefert die Mitte des Kolliders in
-		/// Weltkoordinaten - sie wandert und dreht sich mit dem Knochen mit.
+		/// and BodyPartCollider.Center returns the center of the collider in
+		/// world coordinates - it moves and rotates with the bone.
 		///
-		/// ACHTUNG, nicht RealCenter benutzen: die Eigenschaft ruft ein Delegat
-		/// func_0 auf, das BSG nirgends zuweist. Jeder Zugriff wirft eine
-		/// NullReferenceException. Am 12.09.2026 im Raid gemessen: Tabelle mit
-		/// 26 Eintraegen vorhanden, alle acht Kopfboxen warfen beim Zugriff.
+		/// CAUTION, do not use RealCenter: the property calls a delegate
+		/// func_0 that BSG assigns nowhere. Every access throws a
+		/// NullReferenceException. Measured in raid on 12.09.2026: table with
+		/// 26 entries present, all eight head boxes threw on access.
 		/// </summary>
 		private static bool Trefferbox(PlayerBones knochen, Kopfbox wunsch,
 									   out Vector3 mitte, out string name)
@@ -3228,7 +3339,7 @@ namespace Zielhilfe
 			name = "";
 			try
 			{
-				Dictionary<EBodyPartColliderType, BodyPartCollider> karte =
+				Il2CppSystem.Collections.Generic.Dictionary<EBodyPartColliderType, BodyPartCollider> karte =
 					knochen.BodyPartCollidersDictionary;
 				if (karte == null)
 				{
@@ -3245,8 +3356,8 @@ namespace Zielhilfe
 					{
 						continue;
 					}
-					// Absichtlich NICHT auf collider.enabled pruefen: EFT haelt die
-					// Trefferkoerper nicht zwingend aktiv, die Lage stimmt trotzdem.
+					// Deliberately NOT checking collider.enabled: EFT does not necessarily keep
+					// the hit bodies active, the pose is still correct.
 					mitte = BoxPunkt(box);
 					name = kette[i].ToString();
 					return true;
@@ -3254,17 +3365,17 @@ namespace Zielhilfe
 			}
 			catch (Exception ex)
 			{
-				// Lieber auf den Knochen zurueckfallen als das Bild verlieren.
+				// Rather fall back to the bone than lose the frame.
 				LetzterBoxfehler = ex.GetType().Name + ": " + ex.Message;
 			}
 			return false;
 		}
 
 		/// <summary>
-		/// Gehoert dieser Kollider zum Gegner selbst? Dann darf er dessen
-		/// eigene Kopfboxen nicht verdecken.
+		/// Does this collider belong to the enemy itself? Then it must not
+		/// cover that enemy's own head boxes.
 		/// </summary>
-		internal static bool ZumZiel(Collider c, HashSet<Collider> eigene, Transform wurzel)
+		internal static bool ZumZiel(Collider c, Il2CppSystem.Collections.Generic.HashSet<Collider> eigene, Transform wurzel)
 		{
 			if (eigene != null && eigene.Contains(c))
 			{
@@ -3281,52 +3392,52 @@ namespace Zielhilfe
 
 		public static string LetzterBoxfehler = "";
 
-		// Die tatsaechlich gewaehlte Box und wie weit der ENDGUELTIGE Zielpunkt
-		// (nach Vorhalt und Fallausgleich) von ihrer Mitte abweicht.
-		// Getrennt von LetzteQuelle, weil Fuer() das Etikett im Suchlauf jedes
-		// Bild ueberschreibt - die Diagnose zeigte dadurch HeadCommon an,
-		// obwohl auf Eyes gezielt wurde.
+		// The box actually chosen and how far the FINAL aim point
+		// (after lead and drop compensation) deviates from its center.
+		// Separate from LetzteQuelle, because Fuer() overwrites the label in the search pass every
+		// frame - diagnostics therefore showed HeadCommon
+		// although Eyes was being aimed at.
 		public static string LetzteWahl = "";
 
 		public static float LetzterVersatz;
 
-		// Getrennt nach SEITLICH und HOCH. Bisher stand im Protokoll nur der
-		// Gesamtbetrag - und der ist auf Entfernung zu 90 % der Kugelfall, nicht
-		// der Vorhalt. Wer "der Vorhalt ist zu weit vorne" pruefen will, braucht
-		// die seitliche Zahl allein; die senkrechte gehoert zum Fallausgleich.
+		// Split into SIDEWAYS and UP. So far the log only had the
+		// total amount - and at range that is 90 % bullet drop, not
+		// lead. To check "the lead is too far ahead" one needs
+		// the sideways number alone; the vertical one belongs to drop compensation.
 		public static float LetzterVersatzSeitlich;
 
 		public static float LetzterVersatzHoch;
 
-		// Entscheidend ist nicht, um wie viele Zentimeter der Vorhalt den Punkt
-		// schiebt, sondern um wie viel GRAD - also quer zur Sichtlinie.
-		// Verschiebt er entlang der Sichtlinie, aendert er den Zielwinkel nicht.
+		// What matters is not by how many centimeters the lead shifts the point,
+		// but by how many DEGREES - that is, across the line of sight.
+		// If it shifts along the line of sight, it does not change the aim angle.
 		public static float LetzterVersatzGrad;
 
-		// Feste Ablage fuer die Strahltreffer der Box-Pruefung.
+		// Fixed buffer for the ray hits of the box check.
 		private static readonly RaycastHit[] Strahl = new RaycastHit[24];
 
-		// --- Die eigenen Kollider ---------------------------------------
-		// Im Raid vom 19.09.2026 gemessen: von 133 Faellen, in denen die
-		// Sichtpruefung einen Gegner verworfen hat, waren 123 der EIGENE
-		// Unterarm (Base HumanRForearm1 auf 0,4 m, Base HumanLForearm1 auf
-		// 0,8 m). Die Hilfe tat dann nichts, obwohl freie Schussbahn war.
+		// --- Own colliders ---------------------------------------
+		// Measured in the raid of 19.09.2026: of 133 cases in which the
+		// sight check rejected an enemy, 123 were one's OWN
+		// forearm (Base HumanRForearm1 at 0.4 m, Base HumanLForearm1 at
+		// 0.8 m). The assist then did nothing although there was a clear line of fire.
 		//
-		// Der Regler "Sichtpruefung startet x Meter vor der Kamera" war der
-		// bisherige Notbehelf - er schiebt den Strahlanfang vor den eigenen
-		// Koerper. Das ist Flickwerk: zu klein gewaehlt haengt der Arm drin,
-		// zu gross uebersieht man duenne Deckung dicht vor sich, und wo der
-		// Arm gerade steckt, aendert sich mit jeder Animation.
+		// The slider "Sichtpruefung startet x Meter vor der Kamera" was the
+		// stopgap so far - it pushes the ray start in front of one's own
+		// body. That is a patch job: chosen too small, the arm is in the way,
+		// too large, one overlooks thin cover close in front, and where the
+		// arm currently is changes with every animation.
 		//
-		// Richtig ist, die eigenen Koerperteile beim Namen zu nennen und zu
-		// ueberspringen. Genau das passiert hier.
-		public static HashSet<Collider> EigeneKollider;
+		// The right way is to name one's own body parts and
+		// skip them. That is exactly what happens here.
+		public static Il2CppSystem.Collections.Generic.HashSet<Collider> EigeneKollider;
 
 		public static Transform EigeneWurzel;
 
 		/// <summary>
-		/// Merkt sich einmal je Bild, welche Kollider zum Spieler SELBST
-		/// gehoeren - Koerper, Arme, Ausruestung, Waffe.
+		/// Remembers once per frame which colliders belong to the player
+		/// THEMSELVES - body, arms, gear, weapon.
 		/// </summary>
 		public static void EigeneMerken(Player ich)
 		{
@@ -3343,8 +3454,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Startpunkt jeder Sichtpruefung: der Feuerpunkt (dort startet die Kugel,
-		/// Schusslinie nach AdjustShotVectors), sonst die Kamera.
+		/// Start point of every sight check: the fireport (the bullet starts there,
+		/// line of fire after AdjustShotVectors), otherwise the camera.
 		/// </summary>
 		public static Vector3 SichtStart(Player ich, Camera kamera)
 		{
@@ -3355,20 +3466,20 @@ namespace Zielhilfe
 			return (kamera != null) ? kamera.transform.position : ((ich != null) ? (ich.Position + Vector3.up * 1.5f) : Vector3.zero);
 		}
 
-		private static readonly RaycastHit[] _sichtStrahl = new RaycastHit[32];
+		private static readonly Il2CppStructArray<RaycastHit> _sichtStrahl = new Il2CppStructArray<RaycastHit>(32);
 
 		/// <summary>
-		/// Freie Schussbahn von start bis GENAU zum Punkt? Uebersprungen werden nur
-		/// die eigenen Kollider und die des Ziels selbst (Koerperteile, Panzerplatten,
-		/// alles unter seinem Objekt - ZumZiel); jedes andere Hindernis zaehlt, ausser
-		/// es ist durchsichtig (ab 1.4.7 Standard, Durchschuss.NurOptisch) bzw. die
-		/// eigene Patrone schlaegt es nach Spielregel durch (Durchschuss.Durchlaessig).
-		/// Keine Toleranz am Ende: die Strahllaenge endet am Punkt.
+		/// Clear line of fire from start to EXACTLY the point? Only one's own
+		/// colliders and those of the target itself are skipped (body parts, armor plates,
+		/// everything under its object - ZumZiel); every other obstacle counts, unless
+		/// it is see-through (default since 1.4.7, Durchschuss.NurOptisch) or one's
+		/// own cartridge penetrates it by game rule (Durchschuss.Durchlaessig).
+		/// No tolerance at the end: the ray length ends at the point.
 		/// </summary>
-		/// <param name="nurDurchsichtig">Siehe Durchschuss.Durchlaessig (AFK-Wache).</param>
-		// Ergebnis-Ablage je Bild (ab 1.4.6): dieselbe Strecke wird im selben Bild
-		// mehrfach geprueft (gehaltene Kopfbox, dann die Box-Schleife; Zielsuche,
-		// dann Zonenwahl) - jede weitere Abfrage kostet so keinen Strahl mehr.
+		/// <param name="nurDurchsichtig">See Durchschuss.Durchlaessig (AFK watch).</param>
+		// Result cache per frame (since 1.4.6): the same segment is checked several times
+		// in the same frame (held head box, then the box loop; target search,
+		// then zone selection) - every further query thus costs no more ray.
 		private struct SichtErgebnis
 		{
 			public Vector3 Start, Punkt;
@@ -3387,12 +3498,12 @@ namespace Zielhilfe
 
 		public static bool Sichtlinie(Vector3 start, Vector3 punkt, Player ziel, out string grund, out Collider hindernis, out float abstand, bool nurDurchsichtig = false)
 		{
-			// Laub nur fuer die Zielhilfe selbst. Die AFK-Wache (nurDurchsichtig)
-			// prueft die Flugbahn der Kugel, und die geht durch einen Busch.
+			// Foliage only for the aim assist itself. The AFK watch (nurDurchsichtig)
+			// checks the bullet's trajectory, and that goes through a bush.
 			bool laub = !nurDurchsichtig && Laub.An;
-			// Ab 1.4.7: Sicht fuer das Auge - ebenfalls nur fuer die Zielhilfe; die
-			// Flugbahn-Pruefung der AFK-Wache bleibt bei der Kugel (sie prueft die
-			// Sicht zusaetzlich mit diesem Normalaufruf).
+			// Since 1.4.7: sight for the eye - likewise only for the aim assist; the
+			// trajectory check of the AFK watch stays with the bullet (it additionally
+			// checks sight with this normal call).
 			bool optisch = !nurDurchsichtig && Durchschuss.NurOptisch;
 			int zielId = (ziel != null) ? ziel.GetInstanceID() : 0;
 			if (_sichtAblageBild != Time.frameCount)
@@ -3442,7 +3553,7 @@ namespace Zielhilfe
 				Laub.Beginnen();
 			}
 			string laubName = "";
-			HashSet<Collider> zielKollider = null;
+			Il2CppSystem.Collections.Generic.HashSet<Collider> zielKollider = null;
 			Transform zielWurzel = null;
 			try
 			{
@@ -3468,8 +3579,8 @@ namespace Zielhilfe
 				}
 				if (Durchschuss.Durchlaessig(c, out var g, nurDurchsichtig, optisch))
 				{
-					// Hohes Gras/Gestruepp als Kugel-Kollider: die Kugel geht durch,
-					// das Auge nicht - wie Laub nach Tiefe werten.
+					// Tall grass/undergrowth as a bullet collider: the bullet goes through,
+					// the eye does not - evaluate by depth like foliage.
 					if (laub && Durchschuss.Material(c, out var mat) && mat == MaterialType.GrassHigh)
 					{
 						int vorher = laubName.Length;
@@ -3501,7 +3612,7 @@ namespace Zielhilfe
 			}
 			if (laub)
 			{
-				// Erst jetzt der Laub-Strahl: bei fester Deckung ist er unnoetig.
+				// Only now the foliage ray: with solid cover it is unnecessary.
 				Laub.Strahl(start, richtung, laenge, punkt, ziel, zielKollider, zielWurzel, ref laubName);
 				float tiefe = Laub.Tiefe();
 				if (tiefe > 0f && tiefe >= Einstellungen.LaubTiefe.Value)
@@ -3523,8 +3634,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Gehoert dieser Kollider zu mir selbst? Dann ist er kein Hindernis -
-		/// die Kugel verlaesst die Muendung vor meinem Arm, nicht dahinter.
+		/// Does this collider belong to myself? Then it is no obstacle -
+		/// the bullet leaves the muzzle in front of my arm, not behind it.
 		/// </summary>
 		public static bool IstEigener(Collider c)
 		{
@@ -3532,26 +3643,26 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Sucht die Kopf-Trefferbox, die vom Auge aus gerade FREI liegt.
+		/// Looks for the head hitbox that is currently EXPOSED as seen from the eye.
 		///
-		/// Der Kopf ist acht einzelne Boxen. Steckt der Gegner hinter einer
-		/// Mauerkante, ist der halbe Kopf verdeckt und der andere halbe nicht -
-		/// auf die verdeckte Haelfte zu zielen heisst, in die Mauer zu schiessen.
-		/// Hier wird deshalb jede Box einzeln geprueft und die erste freie
-		/// genommen, in der Reihenfolge von AlleKopfboxen.
+		/// The head is eight individual boxes. If the enemy is behind a
+		/// wall edge, half the head is covered and the other half is not -
+		/// aiming at the covered half means shooting into the wall.
+		/// So here every box is checked individually and the first exposed one
+		/// is taken, in the order of AlleKopfboxen.
 		///
-		/// Die Pruefung ist absichtlich STRENGER als die allgemeine Sichtpruefung
-		/// in Zielsuche: die arbeitet mit einer halben Meter Toleranz, was fuer
-		/// "ist der Gegner ueberhaupt zu sehen" richtig ist, fuer einen Kopf von
-		/// gut 20 Zentimetern aber sinnlos waere. Hier gilt eine Box nur dann als
-		/// frei, wenn der Strahl auch tatsaechlich auf IHREM Kollider landet.
+		/// The check is deliberately STRICTER than the general sight check
+		/// in Zielsuche: that one works with half a meter of tolerance, which is
+		/// right for "can the enemy be seen at all", but would be pointless for a head of
+		/// a good 20 centimeters. Here a box only counts as
+		/// exposed if the ray actually lands on ITS collider.
 		///
-		/// Laeuft nur fuer das bereits ausgewaehlte Ziel, nicht fuer jeden
-		/// Gegner im Suchlauf - sonst waeren es acht Strahlen pro Gegner und Bild.
+		/// Runs only for the already selected target, not for every
+		/// enemy in the search pass - otherwise it would be eight rays per enemy and frame.
 		/// </summary>
-		// Zuletzt gewaehlte freie Kopfbox (Bestaendigkeit): BoxHalter (Ruhe.cs).
+		// Last chosen exposed head box (persistence): BoxHalter (Ruhe.cs).
 
-		/// <summary>Die gehaltene Kopfbox dieses Gegners, falls vorhanden.</summary>
+		/// <summary>The held head box of this enemy, if any.</summary>
 		internal static bool GehalteneBox(Player ziel, out EBodyPartColliderType typ)
 		{
 			bool hat = BoxHalter.Instanz.Gehalten(ziel, out int b);
@@ -3563,14 +3674,14 @@ namespace Zielhilfe
 										out Vector3 mitte, out string name,
 										EBodyPartColliderType[] reihenfolge = null, bool halten = true)
 		{
-			// Reihenfolge der Vorliebe: ab Werk AlleKopfboxen, bei "Zone nach
-			// Panzerung" die am wenigsten gepanzerte Box zuerst.
+			// Order of preference: by default AlleKopfboxen, with "Zone nach
+			// Panzerung" the least armored box first.
 			EBodyPartColliderType[] boxen = reihenfolge ?? AlleKopfboxen;
-			// Bestaendigkeit: die zuletzt gewaehlte Box DESSELBEN Gegners bleibt,
-			// solange sie frei liegt - sonst springt der Zielpunkt zwischen
-			// gleich guten Boxen (Eyes/HeadCommon 6-11 cm), sobald eine an der
-			// Deckungskante flackert. Neu gewaehlt wird erst, wenn sie verdeckt
-			// ist (BoxHalter, Ruhe.cs).
+			// Persistence: the last chosen box of the SAME enemy stays
+			// as long as it is exposed - otherwise the aim point jumps between
+			// equally good boxes (Eyes/HeadCommon 6-11 cm) as soon as one flickers
+			// at the cover edge. A new one is chosen only when it is covered
+			// (BoxHalter, Ruhe.cs).
 			if (halten && BoxHalter.Instanz.Gehalten(ziel, out int hid) && ziel?.PlayerBones?.BodyPartCollidersDictionary != null
 				&& ziel.PlayerBones.BodyPartCollidersDictionary.TryGetValue((EBodyPartColliderType)hid, out var hb) && hb != null && hb.Collider != null)
 			{
@@ -3588,25 +3699,25 @@ namespace Zielhilfe
 			try
 			{
 				PlayerBones knochen = ziel?.PlayerBones;
-				Dictionary<EBodyPartColliderType, BodyPartCollider> karte =
+				Il2CppSystem.Collections.Generic.Dictionary<EBodyPartColliderType, BodyPartCollider> karte =
 					knochen?.BodyPartCollidersDictionary;
 				if (karte == null || kamera == null)
 				{
 					return false;
 				}
-				// Vom Feuerpunkt aus - dort startet die Kugel. Eigene Kollider und
-				// die des Gegners ueberspringt Sichtlinie; kein Vorsprung mehr noetig.
+				// From the fireport - the bullet starts there. Own colliders and
+				// those of the enemy are skipped by Sichtlinie; no head start needed any more.
 				Vector3 start = SichtStart(Spielzugriff.Ich, kamera);
-				// Die eigenen Kollider des GEGNERS duerfen seine eigenen Kopfboxen
-				// nicht verdecken. Von hinten liegt BackHead vor Eyes, und ein Helm
-				// liegt vor allem - sonst gilt reihum jede Box als verdeckt und die
-				// Notloesung zielt auf die abgewandte Seite. Blockieren darf nur
-				// Welt-Geometrie. PlayerBones fuehrt die Liste selbst.
-				HashSet<Collider> eigene = knochen.BodyPartCollidersHashSet;
-				// Zusaetzlich zur Liste des Spiels: alles, was unterhalb des
-				// Gegner-Objekts haengt. Die Liste kennt Koerperteile und
-				// Panzerplatten - Helm, Rucksack und sonstige Ausruestung stehen
-				// nicht zwingend drin, verdecken den Kopf aber genauso.
+				// The ENEMY's own colliders must not cover that enemy's own
+				// head boxes. From behind, BackHead lies in front of Eyes, and a helmet
+				// lies in front of everything - otherwise every box in turn counts as covered and the
+				// fallback aims at the far side. Only world geometry may
+				// block. PlayerBones keeps the list itself.
+				Il2CppSystem.Collections.Generic.HashSet<Collider> eigene = knochen.BodyPartCollidersHashSet;
+				// In addition to the game's list: everything hanging below the
+				// enemy object. The list knows body parts and
+				// armor plates - helmet, backpack and other gear are
+				// not necessarily in it, but cover the head just the same.
 				Transform zielWurzel = ziel?.Transform?.Original;
 
 				Vector3 ersteMitte = Vector3.zero;
@@ -3629,22 +3740,22 @@ namespace Zielhilfe
 					Vector3 ziel2 = BoxPunkt(box);
 					if (!hatErste || boxen[i] == EBodyPartColliderType.HeadCommon)
 					{
-						// Notloesung, falls am Ende KEINE Box frei liegt: die
-						// grosse Kopfbox.
+						// Fallback if in the end NO box is exposed: the
+						// large head box.
 						//
-						// Vorher stand hier "die naechstgelegene". Das war gut
-						// gemeint - bei einem fliehenden Gegner liegen die Augen
-						// auf der abgewandten Seite - aber falsch: die
-						// naechstgelegene war dann NeckBack, also 25 cm unter der
-						// Kopfmitte. Gezielt wurde damit auf Nacken und Ruecken.
-						// HeadCommon ist unabhaengig von der Blickrichtung immer
-						// der Kopf.
+						// This used to be "the nearest one". That was well
+						// meant - on a fleeing enemy the eyes are
+						// on the far side - but wrong: the
+						// nearest one was then NeckBack, that is 25 cm below the
+						// center of the head. That meant aiming at nape and back.
+						// HeadCommon is always the head regardless of the
+						// viewing direction.
 						ersteMitte = ziel2;
 						ersteName = boxen[i].ToString();
 						hatErste = true;
 					}
-					// Bis GENAU zum Punkt in der Box; die Box selbst und alles am
-					// Gegner ueberspringt Sichtlinie, alles andere zaehlt.
+					// To EXACTLY the point in the box; Sichtlinie skips the box itself and everything
+					// on the enemy, everything else counts.
 					bool frei = Sichtlinie(start, ziel2, ziel, out _, out var block, out _);
 					if (!frei && blockierer.Length == 0 && block != null)
 					{
@@ -3668,9 +3779,9 @@ namespace Zielhilfe
 					+ ((blockierer.Length > 0) ? $" (blocked by {blockierer})" : "");
 				if (hatErste)
 				{
-					// Keine einzige Box frei. Lieber die bevorzugte nehmen als
-					// gar nichts - die allgemeine Sichtpruefung haette den Gegner
-					// ohnehin schon aussortiert, wenn er ganz verdeckt waere.
+					// Not a single box exposed. Better to take the preferred one than
+					// nothing at all - the general sight check would have
+					// already sorted out the enemy if completely covered.
 					mitte = ersteMitte;
 					name = ersteName + "(covered)";
 					return true;
@@ -3678,23 +3789,23 @@ namespace Zielhilfe
 			}
 			catch (Exception ex)
 			{
-				// Lieber auf den bisherigen Zielpunkt zurueckfallen.
+				// Rather fall back to the previous aim point.
 				LetzterBoxfehler = ex.GetType().Name + ": " + ex.Message;
 			}
 			return false;
 		}
 
 		/// <summary>
-		/// Listet die Kopf-Trefferboxen eines Spielers samt Lage auf. Nur fuer die
-		/// Diagnose gedacht - damit man sieht, welche Boxen ein Modell ueberhaupt
-		/// hat und wie weit ihre Mitte ueber dem Kopfknochen liegt.
+		/// Lists a player's head hitboxes including their poses. Meant only for
+		/// diagnostics - so one can see which boxes a model has at all
+		/// and how far their center lies above the head bone.
 		/// </summary>
 		public static string Kopfboxen(Player p)
 		{
 			try
 			{
 				PlayerBones knochen = p?.PlayerBones;
-				Dictionary<EBodyPartColliderType, BodyPartCollider> karte =
+				Il2CppSystem.Collections.Generic.Dictionary<EBodyPartColliderType, BodyPartCollider> karte =
 					knochen?.BodyPartCollidersDictionary;
 				if (karte == null)
 				{
@@ -3718,8 +3829,8 @@ namespace Zielhilfe
 				string text = $"entries={karte.Count} {kopfquelle} ";
 				for (int i = 0; i < AlleKopfboxen.Length; i++)
 				{
-					// Jede Box einzeln absichern, damit eine kaputte nicht die
-					// ganze Auskunft verschluckt.
+					// Guard each box individually so that a broken one does not
+					// swallow the whole report.
 					try
 					{
 						if (!karte.TryGetValue(AlleKopfboxen[i], out var box))
@@ -3780,7 +3891,7 @@ namespace Zielhilfe
 				}
 				if (num <= 0)
 				{
-					num = 100;   // Notwert - taucht in der Diagnose als "Standard" auf
+					num = 100;   // Fallback value - shows up in diagnostics as "Standard"
 					LetzteEinschiessung = -100;
 				}
 				else
@@ -3794,29 +3905,29 @@ namespace Zielhilfe
 				FallBeiZiel = num2;
 				FallBeiEinschuss = num3;
 				Muendungstempo = currentAmmoTemplate.InitialSpeed * weapon.SpeedFactor;
-				// WIE VIEL FALL MUSS AUF DEN ZIELPUNKT?
+				// HOW MUCH DROP MUST GO ON THE AIM POINT?
 				//
-				// Das haengt davon ab, WAS am Ende auf den Zielpunkt zeigt:
+				// That depends on WHAT ends up pointing at the aim point:
 				//
-				//  a) Zeigt das GLAS hin (kein Muendungsausgleich), steht der
-				//     Lauf durch die Nullung schon von selbst hoeher. Dann
-				//     fehlt nur der Rest:  Fall(Ziel) - Fall(Null)*Ziel/Null.
+				//  a) If the OPTIC points there (no muzzle compensation), the
+				//     barrel already sits higher by itself due to the zeroing. Then
+				//     only the rest is missing:  drop(target) - drop(zero)*target/zero.
 				//
-				//  b) Zeigt die MUENDUNG hin, ist die Erhoehung der Nullung
-				//     bereits weggerechnet - der Zielpunkt muss den GANZEN
-				//     Fall tragen:  Fall(Ziel).
+				//  b) If the MUZZLE points there, the elevation of the zeroing is
+				//     already compensated out - the aim point has to carry the WHOLE
+				//     drop:  drop(target).
 				//
-				// Der Rueckstossausgleich misst den vollen Winkel zwischen
-				// Kamera und Laufrichtung und dreht ihn weg. Bei Ausgleich 1
-				// gilt also Fall b). Bisher rechneten wir immer nach a) - und
-				// schossen dadurch zu tief, und zwar umso mehr, je naeher die
-				// Nullung lag. Mit der Auto-Nullung (Nullung = Zielentfernung)
-				// war der Fehler am groessten: dort wurde gar nichts mehr
-				// ausgeglichen.
-				// NICHT mehr "bin ich im Anschlag?", sondern "wird die
-				// Muendung ausgeglichen?". Seit auch aus der Huefte
-				// ausgeglichen wird, sind das zwei verschiedene Fragen -
-				// und die alte lieferte dort die zu kleine Fallkorrektur.
+				// The recoil compensation measures the full angle between
+				// camera and barrel direction and turns it away. With compensation 1
+				// case b) therefore applies. So far we always computed per a) - and
+				// thereby shot too low, all the more the closer the
+				// zeroing was. With auto zeroing (zeroing = target distance)
+				// the error was largest: nothing at all was compensated
+				// there any more.
+				// No longer "am I aiming down sights?", but "is the
+				// muzzle being compensated?". Since compensation also happens from the hip,
+				// these are two different questions -
+				// and the old one gave too small a drop correction there.
 				float anteil = Mathf.Clamp01(Rueckstoss.AktiverAnteil);
 				NullungWirkt = 1f - anteil;
 				return LetzterFall = num2 - NullungWirkt * num3 * (entfernung / Mathf.Max(1f, num));
@@ -3827,12 +3938,12 @@ namespace Zielhilfe
 			}
 		}
 
-		// --- Vorhalt-Probe ------------------------------------------------
-		// Misst, ob der Vorhalt stimmt, statt es zu glauben: zum Zeitpunkt
-		// der Berechnung wird die vorhergesagte Zielposition gemerkt. Eine
-		// Flugzeit spaeter wird sie mit der tatsaechlichen verglichen. Der
-		// Fehler wird laengs der Bewegungsrichtung gemessen:
-		//   positiv = zu viel Vorhalt, negativ = zu wenig.
+		// --- Lead probe ---------------------------------------------------
+		// Measures whether the lead is right instead of believing it: at the time of
+		// computation the predicted target position is remembered. One
+		// flight time later it is compared with the actual one. The
+		// error is measured along the direction of movement:
+		//   positive = too much lead, negative = too little.
 		private struct Probe
 		{
 			public float Faellig;
@@ -3856,8 +3967,8 @@ namespace Zielhilfe
 
 		private static void ProbeMerken(Player ziel, Vector3 vorhergesagt, Vector3 richtung, float flugzeit)
 		{
-			// Hoechstens zehn Proben je Sekunde - sonst fuellt sich die Liste
-			// mit fast identischen Messungen.
+			// At most ten probes per second - otherwise the list fills up
+			// with almost identical measurements.
 			if (Time.time - _letzteProbe < 0.1f || flugzeit <= 0.001f || Proben.Count > 24)
 			{
 				return;
@@ -3917,13 +4028,13 @@ namespace Zielhilfe
 
 		public static Vector3 MitVorhalt(Player ich, Player ziel, Vector3 basis)
 		{
-			// Nur Diagnose: Stand dieses Aufrufs festhalten (Einschlag-Aufzeichnung).
+			// Diagnostics only: record the state of this call (impact recording).
 			VorhaltZiel = ziel;
 			VorhaltBild = Time.frameCount;
 			VorhaltBasis = basis;
 			VorhaltVektor = Vector3.zero;
 			VorhaltTempoGl = Vector3.zero;
-			VorhaltTempoRoh = (ziel != null) ? ziel.Velocity : Vector3.zero;
+			VorhaltTempoRoh = (ziel != null) ? WirklichesTempo(ziel) : Vector3.zero;
 			VorhaltFlugzeit = 0f;
 			VorhaltFall = 0f;
 			if (ich == null || ziel == null)
@@ -3935,24 +4046,24 @@ namespace Zielhilfe
 			{
 				return basis;
 			}
-			// WIE STARK GLAETTEN? Der Vorhalt rechnet Weg = Tempo x Flugzeit
-			// und unterstellt damit ein GLEICHBLEIBENDES Tempo waehrend der
-			// ganzen Flugzeit. Gebraucht wird also das mittlere Tempo ueber
-			// dieses Fenster, nicht der Augenblickswert. Bots treten auf der
-			// Stelle und zucken zur Seite - der Augenblickswert liegt dann
-			// ueber dem Mittel, und der Vorhalt faellt zu gross aus.
-			// Darum glaetten wir mindestens ueber die Flugzeit (hoechstens
-			// 0,15 s, sonst reagiert er zu traege). Der eingestellte Wert
-			// bleibt die Untergrenze und kann weiter erhoeht werden.
+			// HOW STRONGLY TO SMOOTH? The lead computes distance = velocity x flight time
+			// and thereby assumes a CONSTANT velocity during the
+			// whole flight time. So what is needed is the mean velocity over
+			// that window, not the instantaneous value. Bots step on the
+			// spot and twitch sideways - the instantaneous value then lies
+			// above the mean, and the lead comes out too large.
+			// So we smooth at least over the flight time (at most
+			// 0.15 s, otherwise it reacts too sluggishly). The configured value
+			// remains the lower bound and can be raised further.
 			float flugzeit = Flugzeit(ich, num);
-			// UNTERGRENZE der Glaettung, unabhaengig von der Flugzeit.
-			// Auf 35 m betraegt die Flugzeit nur 0,05 s - die Glaettung war
-			// damit praktisch aus, die Vorhalt-RICHTUNG zappelte, und der
-			// Zielpunkt sprang schneller, als die Nachfuehrung folgen kann.
-			// Gemessen: 25-49 m hatten 0,332 Grad Muendungsfehler, 50-99 m
-			// nur 0,020 - bei 13-mal hoeherer Zieldrehung im Nahbereich.
-			// Der BETRAG des Vorhalts stimmt (Probe -4 cm), nur die Unruhe
-			// stoerte.
+			// LOWER BOUND of the smoothing, independent of the flight time.
+			// At 35 m the flight time is only 0.05 s - the smoothing was
+			// thereby practically off, the lead DIRECTION jittered, and the
+			// aim point jumped faster than the tracking can follow.
+			// Measured: 25-49 m had 0.332 degrees muzzle error, 50-99 m
+			// only 0.020 - with 13 times higher target rotation at close range.
+			// The AMOUNT of lead is right (probe -4 cm), only the unrest
+			// was the problem.
 			float glaettung = Mathf.Max(Einstellungen.VorhaltRuhe.Value,
 										Mathf.Max(Einstellungen.VorhaltRuheMin.Value,
 												  Mathf.Min(flugzeit, 0.15f)));
@@ -3984,17 +4095,17 @@ namespace Zielhilfe
 			ProbenEinloesen(ziel);
 			if (vector2.sqrMagnitude > 0.0001f)
 			{
-				// Verglichen wird Wurzel gegen Wurzel - der Kopfversatz
-				// kuerzt sich dabei heraus. Die Probe misst NUR den
-				// ballistischen Vorhalt; der Bildverzug unten kommt erst
-				// danach dazu und wuerde die Messung sonst verfaelschen.
+				// Root is compared against root - the head offset
+				// cancels out. The probe measures ONLY the
+				// ballistic lead; the frame lag below is added only
+				// afterwards and would otherwise distort the measurement.
 				ProbeMerken(ziel, ziel.Position + vector2, vector2.normalized, flugzeit);
 			}
 
-			// EIGENEN Verzug ausgleichen: der Zielpunkt entsteht am
-			// Bildanfang, der Schuss faellt spaeter. Bei 43 ms und 7 Grad/s
-			// Zieldrehung liegt das Ziel dann 0,3 Grad weiter - gemessen als
-			// Restfehler, der sonst nicht wegzubekommen war.
+			// Compensate OWN lag: the aim point is created at the
+			// start of the frame, the shot is fired later. At 43 ms and 7 degrees/s of
+			// target rotation the target is then 0.3 degrees further on - measured as
+			// a residual error that could not be removed otherwise.
 			float bilder = (Einstellungen.Bildvorhalt != null) ? Einstellungen.Bildvorhalt.Value : 0f;
 			if (bilder > 0.001f)
 			{
@@ -4006,13 +4117,111 @@ namespace Zielhilfe
 			{
 				LetzterBildvorhalt = 0f;
 			}
+			// LEAD ONLY WHEN IT COUNTS: as long as the target moves less than
+			// half a head radius until impact, the center of the head
+			// hits anyway. A lead only adds unrest there. Faded in
+			// softly, full from a whole head radius of displacement; it thus
+			// depends on velocity, distance and projectile instead of meters.
+			float noetig = Mathf.Clamp01((vector2.magnitude / KopfRadius - 0.5f) * 2f);
+			noetig = noetig * noetig * (3f - 2f * noetig);
+			vector2 *= noetig;
+			LetzterBildvorhalt *= noetig;
 			VorhaltVektor = vector2;
 			return basis + vector2;
 		}
 
+		/// <summary>Half head width of the hitboxes (m).</summary>
+		private const float KopfRadius = 0.075f;
+
+		// Path segments from which the real velocity is measured. 0.05 s: short
+		// enough for changes of direction, long enough against position jitter.
+		private const float WegFenster = 0.05f;
+
+		private const int WegPlaetze = 32;
+
+		private sealed class Wegspur
+		{
+			public readonly Vector3[] Ort = new Vector3[WegPlaetze];
+
+			public readonly float[] Zeit = new float[WegPlaetze];
+
+			public int Anzahl;
+
+			public int Naechster;
+
+			public Vector3 Tempo;
+		}
+
+		private static readonly Dictionary<int, Wegspur> Wege = new Dictionary<int, Wegspur>();
+
+		/// <summary>
+		/// Velocity from the distance actually covered instead of from Player.Velocity.
+		/// Player.Velocity is the INTENDED velocity: raid 23.12. (Sandbox, 8-9 m)
+		/// a bot reported 1.4-3.2 m/s while stepping on the spot at
+		/// 0.1 m/s. Turning along and lead pulled 13-23 cm past the head, three
+		/// missed shots. Recomputed on all recordings, error (RMS)
+		/// against the path of the next 34 ms: under 15 m 1.17 -> 0.16 m/s,
+		/// all distances 0.96 -> 0.57 m/s.
+		/// Without enough trail (new target) or on a jump, Player.Velocity applies.
+		/// </summary>
+		private static Vector3 WirklichesTempo(Player p)
+		{
+			int schluessel = p.GetHashCode();
+			float jetzt = Time.time;
+			if (!Wege.TryGetValue(schluessel, out var w))
+			{
+				if (Wege.Count > 64)
+				{
+					Wege.Clear();
+				}
+				w = new Wegspur();
+				Wege[schluessel] = w;
+			}
+			if (w.Anzahl > 0)
+			{
+				float her = jetzt - w.Zeit[(w.Naechster + WegPlaetze - 1) % WegPlaetze];
+				if (her <= 0f && her > -0.001f)
+				{
+					return w.Tempo;
+				}
+				if (her < 0f || her > 0.25f)
+				{
+					w.Anzahl = 0;
+				}
+			}
+			Vector3 ort = p.Position;
+			Vector3 tempo = p.Velocity;
+			for (int i = 1; i <= w.Anzahl; i++)
+			{
+				int k = (w.Naechster + WegPlaetze - i) % WegPlaetze;
+				float dt = jetzt - w.Zeit[k];
+				// Take the oldest segment if the trail does not fill the window
+				// at very high frame rates.
+				if (dt >= WegFenster - 0.004f || i == WegPlaetze)
+				{
+					Vector3 gemessen = (ort - w.Ort[k]) / dt;
+					if (gemessen.sqrMagnitude > 144f)
+					{
+						w.Anzahl = 0;
+					}
+					else
+					{
+						tempo = gemessen;
+					}
+					break;
+				}
+			}
+			w.Ort[w.Naechster] = ort;
+			w.Zeit[w.Naechster] = jetzt;
+			w.Naechster = (w.Naechster + 1) % WegPlaetze;
+			w.Anzahl = Mathf.Min(w.Anzahl + 1, WegPlaetze);
+			w.Tempo = tempo;
+			return tempo;
+		}
+
 		private static Vector3 Beruhigt(Player p, float glaettung)
 		{
-			Vector3 velocity = p.Velocity;
+			Vector3 velocity = WirklichesTempo(p);
 			if (Einstellungen.NurWaagerecht.Value)
 			{
 				velocity.y = 0f;
@@ -4103,10 +4312,10 @@ namespace Zielhilfe
 
 		private float _seit;
 
-		// Seit wann das gehaltene Ziel nicht mehr zu sehen ist (-1 = sichtbar).
-		// Ein kurzes Verschwinden hinter einer Kante laesst das Ziel nicht fallen
-		// (sonst springt die Hilfe zum naechsten Gegner und beim Wiederauftauchen
-		// zurueck).
+		// Since when the held target has no longer been visible (-1 = visible).
+		// A brief disappearance behind an edge does not drop the target
+		// (otherwise the assist jumps to the next enemy and back
+		// on reappearance).
 		private float _verlustSeit = -1f;
 
 		private const float SichtHalteSek = 0.5f;
@@ -4133,8 +4342,8 @@ namespace Zielhilfe
 
 		public float NaechsterWinkel;
 
-		// Grenze, die fuer den naechsten Gegner WIRKLICH galt (Grad; -1 = Pixel-
-		// Grenze), und seine Entfernung (m) - im Meter-Modus haengt sie davon ab.
+		// Limit that REALLY applied to the next enemy (degrees; -1 = pixel
+		// limit), and that enemy's distance (m) - in meter mode it depends on it.
 		public float NaechsterGrenze = -1f;
 
 		public float NaechsterGrenzeEntf = -1f;
@@ -4144,10 +4353,10 @@ namespace Zielhilfe
 		public Player Aktuell => _gehalten;
 
 		/// <summary>
-		/// Diagnose (ab 1.4.4): die Grenze, die fuer den naechsten Gegner galt.
-		/// "limit" davor ist nur die feste Gradangabe der alten Arten; bei Soft Aim
-		/// per Maus gilt je Gegner der Fangradius aus seiner Entfernung
-		/// (Einstellungen.RadiusGrad, im Meter-Modus z. B. 1 m -> 1,0 Grad auf 95 m).
+		/// Diagnostics (since 1.4.4): the limit that applied to the next enemy.
+		/// "limit" before it is only the fixed degree setting of the old modes; with Soft Aim
+		/// by mouse, the capture radius from the enemy's distance applies per enemy
+		/// (Einstellungen.RadiusGrad, in meter mode e.g. 1 m -> 1.0 degrees at 95 m).
 		/// </summary>
 		internal static string GrenzeText(float grenze, float entfernung, float winkel)
 		{
@@ -4159,18 +4368,18 @@ namespace Zielhilfe
 			return FormattableString.Invariant($" (nearest enemy: limit {grenze:0.00}° at {entfernung:0} m = {entfernung * Mathf.Tan(grenze * 0.017453292f):0.00} m, {drin})");
 		}
 
-		/// <param name="position">Spitze des Suchkegels.</param>
-		/// <param name="forward">Achse des Suchkegels (normiert).</param>
-		/// <param name="grenzeGrad">Oeffnung des Kegels in Grad; 0 = die Pixel-Angabe
-		/// "Blickfeld in Pixeln" benutzen.</param>
-		/// <param name="zonenRand">Wahr = Abstand zum RAND der naechsten
-		/// Trefferzone (Kopf, Rumpf, Becken) statt zum Zielpunkt messen - dasselbe
-		/// Mass, mit dem Soft Aim per Maus danach rechnet.</param>
+		/// <param name="position">Apex of the search cone.</param>
+		/// <param name="forward">Axis of the search cone (normalized).</param>
+		/// <param name="grenzeGrad">Opening of the cone in degrees; 0 = use the pixel setting
+		/// "Blickfeld in Pixeln".</param>
+		/// <param name="zonenRand">True = measure the distance to the EDGE of the nearest
+		/// hit zone (head, torso, pelvis) instead of to the aim point - the same
+		/// measure that Soft Aim by mouse computes with afterwards.</param>
 		public bool Suchen(Player ich, Camera kamera, Vector3 position, Vector3 forward, float grenzeGrad, bool zonenRand, out Player ziel, out Vector3 zielpunkt)
 		{
 			ziel = null;
 			zielpunkt = Vector3.zero;
-			List<Player> list = Spielzugriff.Welt?.AllAlivePlayersList;
+			Il2CppSystem.Collections.Generic.List<Player> list = Spielzugriff.Welt?.AllAlivePlayersList;
 			if (list == null || kamera == null)
 			{
 				return false;
@@ -4230,8 +4439,8 @@ namespace Zielhilfe
 					continue;
 				}
 				float num2 = Vector3.Angle(forward, vector2);
-				// Grenze JE GEGNER: bei Soft Aim per Maus der Fangradius aus seiner
-				// Entfernung (Einstellungen.RadiusGrad), sonst die feste Grenze.
+				// Limit PER ENEMY: with Soft Aim by mouse the capture radius from the enemy's
+				// distance (Einstellungen.RadiusGrad), otherwise the fixed limit.
 				float grenze = value;
 				float grenzeEntf = vector2.magnitude;
 				if (zonenRand)
@@ -4257,16 +4466,16 @@ namespace Zielhilfe
 					RausBlickfeld++;
 					continue;
 				}
-				// Erst den ZIELPUNKT pruefen, nicht den Brustkorb. Ein Sniper hinter
-				// einer Bruestung zeigt nur den Kopf - sein Brustkorb ist verdeckt,
-				// und mit der alten Pruefung fiel er komplett aus der Hilfe heraus,
-				// obwohl der Kopf frei lag und man ihn erschiessen konnte.
-				// Der Koerper wird nur noch ersatzweise geprueft: liegt der Kopf
-				// hinter Deckung, der Rumpf aber frei, ist der Gegner trotzdem
-				// bekaempfbar. Dank Kurzschluss-Auswertung kostet das im Normalfall
-				// weiterhin nur EINEN Strahl je Gegner.
-				// Ab 1.4.6 dazu das Becken: Kopf, Brust, Becken - mindestens einer
-				// muss frei zu sehen sein (Buesche verdecken jetzt, siehe Laub).
+				// Check the AIM POINT first, not the chest. A sniper behind
+				// a parapet shows only the head - the chest is covered,
+				// and with the old check that sniper dropped out of the assist completely,
+				// although the head was exposed and could be shot.
+				// The body is now only checked as a substitute: if the head is
+				// behind cover but the torso exposed, the enemy can still be
+				// engaged. Thanks to short-circuit evaluation this still costs
+				// only ONE ray per enemy in the normal case.
+				// Since 1.4.6 plus the pelvis: head, chest, pelvis - at least one
+				// must be visible (bushes cover now, see foliage).
 				if (Einstellungen.NurSichtbare.Value
 					&& !Sichtbar(position, vector, item)
 					&& !Sichtbar(position, Zielpunkt.Koerper(item), item)
@@ -4286,7 +4495,7 @@ namespace Zielhilfe
 						RausSicht++;
 						continue;
 					}
-					// Gehaltenes Ziel nur kurz verdeckt: bleibt Kandidat.
+					// Held target only briefly covered: stays a candidate.
 				}
 				else if (item == _gehalten)
 				{
@@ -4331,8 +4540,8 @@ namespace Zielhilfe
 			return true;
 		}
 
-		// Feste Ablage fuer die Strahltreffer - RaycastAll wuerde bei jedem
-		// Bild neuen Speicher anfordern.
+		// Fixed buffer for the ray hits - RaycastAll would request new
+		// memory every frame.
 		private static readonly RaycastHit[] Strahltreffer = new RaycastHit[24];
 
 		private bool Sichtbar(Vector3 start, Vector3 punkt, Player ziel)
@@ -4354,26 +4563,26 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Eine Trefferzone des Gegners: Huelle (achsparallele Box in der Welt) um
-	/// alle Kollider einer Koerperstelle, verschoben um Vorhalt und Kugelfall,
-	/// dazu der Punkt, auf den gezogen wird.
+	/// A hit zone of the enemy: hull (axis-aligned box in the world) around
+	/// all colliders of a body part, shifted by lead and bullet drop,
+	/// plus the point that is pulled towards.
 	/// </summary>
 	/// <summary>
-	/// Panzerung des Gegners gegen die eigene Patrone - dieselbe Rechnung wie das
-	/// Spiel (Player.ProceedDamageThroughArmor -> ArmorComponent.ShotMatches,
+	/// Enemy armor against one's own cartridge - the same calculation as the
+	/// game (Player.ProceedDamageThroughArmor -> ArmorComponent.ShotMatches,
 	/// ApplyDamage -> ShotSharedMethods.RealResistance(...).GetPenetrationChance):
-	///  - angelegte Panzerung: Inventory.GetPutOnArmorsNonAlloc (Helm samt Visier,
-	///    Weste, Platten - alle ArmorComponents in den Panzerungsplaetzen),
-	///  - eine Box ist geschuetzt, wenn ShotMatches(Box, 0) zutrifft, eine Platte,
-	///    wenn ShotMatches(_, Plattentyp) zutrifft (ArmorComponent.cs),
-	///  - Durchschlagchance je Teil aus Haltbarkeit, Panzerklasse und
-	///    PenetrationPower der geladenen Patrone; zerstoerte Teile
-	///    (Haltbarkeit unter 0,01) schuetzen nicht.
-	/// Eine Brust-/Rueckenplatte wird VOR dem Koerperkollider getroffen; beide
-	/// Wahrscheinlichkeiten werden multipliziert. Querschlaeger am Helm
-	/// (Deflects) bleiben unberuecksichtigt - Zufall des Spiels.
-	/// Je Gegner zwischengespeichert, neu bei anderem Ziel, anderer Patrone oder
-	/// nach einer halben Sekunde (Haltbarkeit sinkt mit jedem Treffer).
+	///  - worn armor: Inventory.GetPutOnArmorsNonAlloc (helmet incl. visor,
+	///    vest, plates - all ArmorComponents in the armor slots),
+	///  - a box is protected if ShotMatches(Box, 0) is true, a plate
+	///    if ShotMatches(_, plate type) is true (ArmorComponent.cs),
+	///  - penetration chance per part from durability, armor class and
+	///    PenetrationPower of the loaded cartridge; destroyed parts
+	///    (durability below 0.01) do not protect.
+	/// A chest/back plate is hit BEFORE the body collider; both
+	/// probabilities are multiplied. Ricochets off the helmet
+	/// (Deflects) are not considered - the game's randomness.
+	/// Cached per enemy, renewed on another target, another cartridge or
+	/// after half a second (durability drops with every hit).
 	/// </summary>
 	internal static class Panzerung
 	{
@@ -4389,6 +4598,24 @@ namespace Zielhilfe
 
 		private static readonly List<ArmorComponent> _liste = new List<ArmorComponent>(16);
 
+		private static Il2CppSystem.Collections.Generic.List<ArmorComponent> _spielListe;
+
+		/// <summary>The worn armor. 5.0: the game only fills its
+		/// own list type, so let it fill that once and copy it over.</summary>
+		private static void PanzerHolen(Player ziel, List<ArmorComponent> nach)
+		{
+			_spielListe ??= new Il2CppSystem.Collections.Generic.List<ArmorComponent>(16);
+			_spielListe.Clear();
+			ziel.Inventory.GetPutOnArmorsNonAlloc(_spielListe);
+			nach.Clear();
+			int anzahl = _spielListe.Count;
+			for (int i = 0; i < anzahl; i++)
+			{
+				nach.Add(_spielListe[i]);
+			}
+			_spielListe.Clear();
+		}
+
 		private static int _ziel;
 
 		private static string _munition = "";
@@ -4403,14 +4630,14 @@ namespace Zielhilfe
 
 		private static readonly float[] _arm = new float[4];
 
-		// Streuung der eigenen Waffe (Grad, Radius) und Schaden der Patrone.
+		// Spread of one's own weapon (degrees, radius) and damage of the cartridge.
 		private static float _streuung;
 
 		private static float _schaden = 50f;
 
 		public static float Streuung => _streuung;
 
-		/// <summary>Trefferwahrscheinlichkeit je Zone fuer die gewaehlte Zone (Kopf, Rumpf, Becken, Beine, Arme).</summary>
+		/// <summary>Hit probability per zone for the chosen zone (head, torso, pelvis, legs, arms).</summary>
 		public static readonly float[] LetzteP = new float[5];
 
 		private static float _pen;
@@ -4448,7 +4675,7 @@ namespace Zielhilfe
 
 		private static float Platten(List<ArmorComponent> liste, float pen, EArmorPlateCollider maske)
 		{
-			// Nur EINE Platte sitzt an der Stelle; die schwaechste vorhandene zaehlt.
+			// Only ONE plate sits at the spot; the weakest one present counts.
 			float p = 1f;
 			for (int bit = 1; bit <= 0x800; bit <<= 1)
 			{
@@ -4485,16 +4712,15 @@ namespace Zielhilfe
 			_munition = mun;
 			_zeit = Time.time;
 			_pen = (patrone != null) ? patrone.PenetrationPower : 30f;
-			_liste.Clear();
-			ziel.Inventory.GetPutOnArmorsNonAlloc(_liste);
+			PanzerHolen(ziel, _liste);
 			EBodyPartColliderType[] boxen = Zielpunkt.AlleKopfboxen;
 			for (int i = 0; i < boxen.Length; i++)
 			{
 				_kopf[i] = Durch(boxen[i], (EArmorPlateCollider)0);
 				_index[i] = i;
 			}
-			// Stabil absteigend nach Durchschlagchance; Gleichstand behaelt die
-			// bisherige Vorliebe (AlleKopfboxen).
+			// Stable descending by penetration chance; a tie keeps the
+			// previous preference (AlleKopfboxen).
 			for (int i = 1; i < boxen.Length; i++)
 			{
 				int j = i;
@@ -4525,18 +4751,18 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Streuung als Winkel-Radius (Grad). Beleg Player.FirearmController.Shot:
-		///   Richtung x 100 + (CenterOfImpact) x AmmoFactor x Ueberhitzung x
-		///   GetBarrelDeviation() x WeaponSpread x Zufallspunkt in der Einheitskugel
-		/// mit CenterOfImpact = Weapon.GetTotalCenterOfImpact(false); der Winkel ist
-		/// atan(Betrag / 100). Ueberhitzung und Double-Action-Zuschlag bleiben weg.
-		/// Geprueft 03.11. (Player.cs FirearmController.Shot, Weapon.cs 1088-1112):
-		/// Shot nimmt (float_3 + num3) * ammoFactor * Ueberhitzung *
-		/// GetBarrelDeviation(weapon) * WeaponSpread; GetBarrelDeviation() enthaelt
-		/// Buff.WeaponSpread schon einmal, Shot multipliziert ihn ein zweites Mal
-		/// (0 -> 1). Ohne Reparatur-Buff ist er 1, beides faellt weg. float_3 =
-		/// GetTotalCenterOfImpact(false) = CoI des Laufs * (1 - Summe Accuracy/100).
-		/// AmmoFactor: ammoAccr <= 0 -> (100 + |ammoAccr|) / 100, sonst 100/(100+ammoAccr).
+		/// Spread as angular radius (degrees). Evidence Player.FirearmController.Shot:
+		///   direction x 100 + (CenterOfImpact) x AmmoFactor x overheating x
+		///   GetBarrelDeviation() x WeaponSpread x random point in the unit sphere
+		/// with CenterOfImpact = Weapon.GetTotalCenterOfImpact(false); the angle is
+		/// atan(magnitude / 100). Overheating and double-action surcharge are left out.
+		/// Checked 03.11. (Player.cs FirearmController.Shot, Weapon.cs 1088-1112):
+		/// Shot takes (float_3 + num3) * ammoFactor * overheating *
+		/// GetBarrelDeviation(weapon) * WeaponSpread; GetBarrelDeviation() already contains
+		/// Buff.WeaponSpread once, Shot multiplies it a second time
+		/// (0 -> 1). Without a repair buff it is 1, both drop out. float_3 =
+		/// GetTotalCenterOfImpact(false) = CoI of the barrel * (1 - sum Accuracy/100).
+		/// AmmoFactor: ammoAccr <= 0 -> (100 + |ammoAccr|) / 100, otherwise 100/(100+ammoAccr).
 		/// </summary>
 		private static Weapon _streuWaffe;
 
@@ -4545,14 +4771,14 @@ namespace Zielhilfe
 		private static float _streuZeit = -99f;
 
 		/// <summary>
-		/// Streuung unabhaengig von der Zonenwahl auffrischen. Bis 03.11. setzte
-		/// NUR Bewerten() den Wert - und das laeuft nur bei "Zone nach Panzerung
-		/// waehlen" = an. Bei Kaan steht das auf aus, darum meldete die
-		/// Aufzeichnung immer streuung 0 (Raid Customs 03.11.: 0 in jeder Zeile,
-		/// echte Abweichung kugel.dir gegen schuss.sd dagegen 0,003-0,024 Grad).
-		/// Gleiche Formel wie Bewerten (StreuungBerechnen), also keine Aenderung
-		/// der Zonenwahl. Hoechstens 1x je s oder bei Waffen-/Patronenwechsel
-		/// (GetTotalCenterOfImpact laeuft ueber LINQ).
+		/// Refresh the spread independently of the zone selection. Until 03.11.
+		/// ONLY Bewerten() set the value - and that only runs with "Zone nach Panzerung
+		/// waehlen" = on. Kaan has that off, so the
+		/// recording always reported streuung 0 (raid Customs 03.11.: 0 in every line,
+		/// while the real deviation of kugel.dir against schuss.sd was 0.003-0.024 degrees).
+		/// Same formula as Bewerten (StreuungBerechnen), so no change to
+		/// the zone selection. At most 1x per s or on weapon/cartridge change
+		/// (GetTotalCenterOfImpact runs through LINQ).
 		/// </summary>
 		internal static void StreuungAuffrischen(Player ich)
 		{
@@ -4567,7 +4793,7 @@ namespace Zielhilfe
 			}
 			string mun = patrone?._id ?? "";
 			float jetzt = Time.time;
-			if ((object)w == _streuWaffe && string.Equals(mun, _streuPatrone) && jetzt - _streuZeit < 1f)
+			if (Spiel.Gleich(w, _streuWaffe) && string.Equals(mun, _streuPatrone) && jetzt - _streuZeit < 1f)
 			{
 				return;
 			}
@@ -4587,7 +4813,7 @@ namespace Zielhilfe
 			double spread = 1.0;
 			try
 			{
-				// Dieselbe Komponente, die Shot() ueber GetItemComponent<BuffComponent>() holt.
+				// The same component that Shot() gets via GetItemComponent<BuffComponent>().
 				BuffComponent b = w.Buff;
 				if (b != null && Math.Abs(b.WeaponSpread) > 1E-09)
 				{
@@ -4603,15 +4829,14 @@ namespace Zielhilfe
 		private static readonly List<ArmorComponent> _fremd = new List<ArmorComponent>(16);
 
 		/// <summary>
-		/// Durchschlag je Zone fuer einen beliebigen Gegner (fuer die Aufzeichnung),
-		/// ohne den Zwischenspeicher der Zonenwahl anzufassen. werte: 8 Kopfboxen
-		/// (Reihenfolge Zielpunkt.AlleKopfboxen), dann Rumpf vorn, hinten, seitlich,
-		/// Becken vorn, hinten - je 0..1.
+		/// Penetration per zone for any enemy (for the recording),
+		/// without touching the cache of the zone selection. werte: 8 head boxes
+		/// (order Zielpunkt.AlleKopfboxen), then torso front, back, side,
+		/// pelvis front, back - each 0..1.
 		/// </summary>
 		internal static void Auswerten(Player ziel, float pen, float[] werte)
 		{
-			_fremd.Clear();
-			ziel.Inventory.GetPutOnArmorsNonAlloc(_fremd);
+			PanzerHolen(ziel, _fremd);
 			EBodyPartColliderType[] boxen = Zielpunkt.AlleKopfboxen;
 			for (int i = 0; i < boxen.Length; i++)
 			{
@@ -4625,7 +4850,7 @@ namespace Zielhilfe
 			_fremd.Clear();
 		}
 
-		/// <summary>Schlaegt die eigene Patrone diese Kopfbox ueberhaupt durch?</summary>
+		/// <summary>Does one's own cartridge penetrate this head box at all?</summary>
 		internal static bool Durchschlagbar(EBodyPartColliderType typ)
 		{
 			EBodyPartColliderType[] boxen = Zielpunkt.AlleKopfboxen;
@@ -4658,9 +4883,9 @@ namespace Zielhilfe
 			return 1f;
 		}
 
-		// Fester Stichprobensatz: Projektion einer Gleichverteilung in der
-		// Einheitskugel (wie Random.insideUnitSphere in Shot) und Normalverteilung.
-		// Fest, damit die Wahl nicht von Bild zu Bild zittert.
+		// Fixed sample set: projection of a uniform distribution in the
+		// unit sphere (like Random.insideUnitSphere in Shot) and normal distribution.
+		// Fixed so that the choice does not jitter from frame to frame.
 		private const int Proben = 64;
 
 		private static readonly Vector2[] _kugel = new Vector2[Proben];
@@ -4687,8 +4912,8 @@ namespace Zielhilfe
 			}
 		}
 
-		// Formen aller Trefferkollider des Gegners (Kopf 8, Rumpf 8, Becken 2,
-		// Beine 4, Arme 4) mit Wert eines Treffers (Durchschlag x Gewicht).
+		// Shapes of all hit colliders of the enemy (head 8, torso 8, pelvis 2,
+		// legs 4, arms 4) with the value of a hit (penetration x weight).
 		private const int MaxKollider = 26;
 
 		private static readonly Vector3[] _fm = new Vector3[MaxKollider], _fa1 = new Vector3[MaxKollider], _fa2 = new Vector3[MaxKollider], _fa3 = new Vector3[MaxKollider];
@@ -4708,18 +4933,18 @@ namespace Zielhilfe
 		private static void FormenSammeln(Player ziel, float rumpf, float becken)
 		{
 			_fanz = 0;
-			Dictionary<EBodyPartColliderType, BodyPartCollider> karte = ziel.PlayerBones?.BodyPartCollidersDictionary;
+			Il2CppSystem.Collections.Generic.Dictionary<EBodyPartColliderType, BodyPartCollider> karte = ziel.PlayerBones?.BodyPartCollidersDictionary;
 			if (karte == null)
 			{
 				return;
 			}
-			// Gewicht eines durchschlagenden Treffers = Kehrwert der Treffer bis
-			// zum Kill ueber diese Zone. Kopf (35 TP): ein Treffer ab 35 Schaden ->
-			// min(1, Schaden/35). Brustkorb (85 TP): 1/ceil(85/Schaden), bei 52
-			// Schaden 2 Treffer -> 0,5. Bauch, Beine, Arme toeten nicht selbst, nur
-			// ueber den Schaden-Uebertrag zerstoerter Teile: grob 10 Treffer -> 0,1.
-			// (Vorher halbes Gewicht ~0,4: damit gewannen auf 30 m die Beine mit
-			// ihrer hohen Trefferchance gegen den Kopf - Raid 02.11., Gefecht 006.)
+			// Weight of a penetrating hit = reciprocal of the hits needed
+			// to kill through this zone. Head (35 HP): one hit from 35 damage ->
+			// min(1, damage/35). Chest (85 HP): 1/ceil(85/damage), at 52
+			// damage 2 hits -> 0.5. Stomach, legs, arms do not kill by themselves, only
+			// via damage spillover of destroyed parts: roughly 10 hits -> 0.1.
+			// (Previously half weight ~0.4: with that, at 30 m the legs with
+			// their high hit chance won against the head - raid 02.11., fight 006.)
 			float wKopf = Mathf.Min(1f, _schaden / 35f);
 			float wRumpf = 1f / Mathf.Max(1f, Mathf.Ceil(85f / Mathf.Max(1f, _schaden)));
 			float wBecken = 0.1f;
@@ -4745,7 +4970,7 @@ namespace Zielhilfe
 			}
 		}
 
-		private static void FormDazu(Dictionary<EBodyPartColliderType, BodyPartCollider> karte, EBodyPartColliderType typ, int zone, float wert)
+		private static void FormDazu(Il2CppSystem.Collections.Generic.Dictionary<EBodyPartColliderType, BodyPartCollider> karte, EBodyPartColliderType typ, int zone, float wert)
 		{
 			if (_fanz >= MaxKollider || !karte.TryGetValue(typ, out var box) || box == null)
 			{
@@ -4761,11 +4986,11 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Erwarteter Wert eines Schusses, der auf punkt zielt: Stichproben der
-		/// Abweichung (Streuung der Waffe als Kugel-Gleichverteilung + gemessene
-		/// Zielunruhe als Normalverteilung) in der Bildebene; je Stichprobe zaehlt
-		/// der VORDERSTE getroffene Kollider mit seinem Wert. p = Trefferanteil je
-		/// Zone (Kopf, Rumpf, Becken, Beine, Arme).
+		/// Expected value of a shot aimed at punkt: samples of the
+		/// deviation (weapon spread as uniform sphere distribution + measured
+		/// aim unrest as normal distribution) in the image plane; per sample
+		/// the FRONTMOST collider hit counts with its value. p = hit share per
+		/// zone (head, torso, pelvis, legs, arms).
 		/// </summary>
 		private static float Erwartung(Vector3 start, Vector3 punkt, float[] p)
 		{
@@ -4822,14 +5047,14 @@ namespace Zielhilfe
 		private static readonly float[] _pTmp = new float[5];
 
 		/// <summary>
-		/// Waehlt die Zone mit dem hoechsten ERWARTETEN Treffer: fuer jede frei
-		/// sichtbare Zone (Kopf: freie Kopfbox in der Reihenfolge der Panzerung;
-		/// Rumpf, Becken, Beine: Sichtlinie vom Feuerpunkt) wird der Erwartungswert
-		/// eines Schusses dorthin gerechnet (Erwartung) - einschliesslich der
-		/// Treffer, die bei Streuung in NACHBARZONEN landen. Auf Entfernung, wenn die
-		/// Streuung den Kopf weit uebersteigt, gewinnt so z. B. der ungepanzerte
-		/// Rumpf oder die Beine statt des Kopfs; eine Brustplatte, die die Patrone
-		/// nicht durchschlaegt, zaehlt dabei 0.
+		/// Picks the zone with the highest EXPECTED hit: for every freely
+		/// visible zone (head: exposed head box in armor order;
+		/// torso, pelvis, legs: line of sight from the fireport) the expected value
+		/// of a shot there is computed (Erwartung) - including the
+		/// hits that land in NEIGHBOR ZONES due to spread. At range, when the
+		/// spread far exceeds the head, e.g. the unarmored
+		/// torso or the legs win instead of the head this way; a chest plate that the cartridge
+		/// does not penetrate counts 0 here.
 		/// </summary>
 		internal static Knochen Waehlen(Player ich, Player ziel, Camera kamera, out Vector3 punkt, out bool kopfZu)
 		{
@@ -4853,7 +5078,7 @@ namespace Zielhilfe
 					_bein[i] = _arm[i] = 1f;
 				}
 			}
-			// Blickrichtung des Gegners: von vorn, von hinten oder von der Seite?
+			// Facing of the enemy: from the front, from behind or from the side?
 			Vector3 zuMir = ich.Position - ziel.Position;
 			zuMir.y = 0f;
 			Vector3 vorn = Quaternion.Euler(0f, ziel.Rotation.x, 0f) * Vector3.forward;
@@ -4881,9 +5106,9 @@ namespace Zielhilfe
 			Vector3 start = Zielpunkt.SichtStart(ich, kamera);
 			FormenSammeln(ziel, rumpf, becken);
 
-			// Kandidaten (Kopf, Rumpf, Becken, Beine) und ihre Sicht.
-			// Kopfbox halten nur, wenn sie nicht deutlich schlechter gepanzert ist als
-			// die beste (gleiche 20 %-Regel wie bei der Zonenwahl).
+			// Candidates (head, torso, pelvis, legs) and their visibility.
+			// Keep the head box only if it is not significantly better armored than
+			// the best one (same 20 % rule as in the zone selection).
 			bool halten = true;
 			if (Zielpunkt.GehalteneBox(ziel, out var gehalten))
 			{
@@ -4914,9 +5139,9 @@ namespace Zielhilfe
 			float eBecken = beckenFrei ? Erwartung(start, beckenPunkt, _pTmp) : -1f;
 			float eBein = beinFrei ? Erwartung(start, beinPunkt, _pTmp) : -1f;
 
-			// Erlaubte Zonen. Becken/Beine gesperrt -> nur als echter Ausweich, wenn
-			// Kopf UND Rumpf nicht moeglich sind (verdeckt, gesperrt oder von der
-			// Patrone nicht durchschlagbar); dann zuerst Becken, dann Beine.
+			// Allowed zones. Pelvis/legs locked -> only as a real fallback when
+			// head AND torso are not possible (covered, locked or not
+			// penetrable by the cartridge); then pelvis first, then legs.
 			float dKopf = kopfFrei ? KopfDurch(boxname) : 0f;
 			float dBein = Mathf.Max(Mathf.Max(_bein[0], _bein[1]), Mathf.Max(_bein[2], _bein[3]));
 			bool kopfMoeglich = Einstellungen.Erlaubt(Knochen.Head) && eKopf >= 0f && dKopf > 0f;
@@ -4957,7 +5182,7 @@ namespace Zielhilfe
 				break;
 			}
 			kopfZu = !kopfFrei;
-			// Trefferanteile fuer die gewaehlte Zone festhalten (Diagnose).
+			// Record the hit shares for the chosen zone (diagnostics).
 			Erwartung(start, punkt, LetzteP);
 			string grund = $"{wahl}" + (wahl == Knochen.Head ? $"/{boxname}" : "")
 				+ $" [expectation head {Text(eKopf)}, torso {Text(eRumpf)}, pelvis {Text(eBecken)}, legs {Text(eBein)}; "
@@ -4972,16 +5197,16 @@ namespace Zielhilfe
 			return wahl;
 		}
 
-		// --- Bestaendigkeit der Zonenwahl -------------------------------------
-		// Erwartungswerte je Zone werden geglaettet (0,3 s); die aktuelle Zone
-		// bleibt, bis eine andere um VORSPRUNG besser ist UND das MINDESTZEIT lang
-		// bleibt. Begruendung aus der Aufzeichnung 02.11. (166 m): die Werte lagen
-		// dicht beieinander (Becken 0,21 / Rumpf 0,16-0,25), sprangen von Bild zu
-		// Bild um bis 0,04 (= 17 % von 0,24) und der feste Stichprobensatz hat eine
-		// Aufloesung von 1/64 je Treffer (rund 8 % von 0,2). 20 % liegt darueber;
-		// 0,5 s sind bei 800 Schuss/min rund 6 Schuesse auf denselben Punkt.
-		// Nachgespielt: 13,9 Wechsel/s -> 0,06/s (Glaettung allein: 0,5/s).
-		// Wird die aktuelle Zone verdeckt, wird sofort gewechselt.
+		// --- Persistence of the zone selection --------------------------------
+		// Expected values per zone are smoothed (0.3 s); the current zone
+		// stays until another one is better by VORSPRUNG AND stays so for
+		// MINDESTZEIT. Reasoning from the recording 02.11. (166 m): the values were
+		// close together (pelvis 0.21 / torso 0.16-0.25), jumped from frame to
+		// frame by up to 0.04 (= 17 % of 0.24) and the fixed sample set has a
+		// resolution of 1/64 per hit (about 8 % of 0.2). 20 % is above that;
+		// 0.5 s is about 6 shots at the same point at 800 rounds/min.
+		// Replayed: 13.9 switches/s -> 0.06/s (smoothing alone: 0.5/s).
+		// If the current zone gets covered, switch immediately.
 		private const float Glaettung = 0.3f;
 
 		private const float Vorsprung = 0.2f;
@@ -5006,13 +5231,13 @@ namespace Zielhilfe
 			_roh[1] = eRumpf;
 			_roh[2] = eBecken;
 			_roh[3] = eBein;
-			bool neu = (object)ziel != _wahlZiel || _akt < 0;
+			bool neu = !Spiel.Gleich(ziel, _wahlZiel) || _akt < 0;
 			float t = 1f - Mathf.Exp((0f - Time.deltaTime) / Glaettung);
 			for (int i = 0; i < 4; i++)
 			{
 				if (_roh[i] < 0f)
 				{
-					_glatt[i] = -1f;   // verdeckt: sofort raus
+					_glatt[i] = -1f;   // covered: drop it at once
 				}
 				else if (neu || _glatt[i] < 0f)
 				{
@@ -5044,9 +5269,9 @@ namespace Zielhilfe
 			}
 			else if (best != _akt && _glatt[best] >= _glatt[_akt] * (1f + Vorsprung) && _glatt[best] > _glatt[_akt])
 			{
-				// Die Zeit laeuft, solange IRGENDEINE andere Zone den Vorsprung hat -
-				// wechseln sich zwei bessere Zonen als "beste" ab, beginnt sie nicht
-				// jedes Mal neu. Gewechselt wird zur dann besten.
+				// The timer runs as long as ANY other zone has the lead -
+				// if two better zones alternate as "best", it does not
+				// restart every time. The switch goes to the then best one.
 				if (_kand < 0)
 				{
 					_kandSeit = Time.time;
@@ -5065,7 +5290,7 @@ namespace Zielhilfe
 			return (Knochen)_akt;
 		}
 
-		/// <summary>Kopf und Rumpf nicht moeglich -> Becken/Beine als Ausweich zugelassen.</summary>
+		/// <summary>Head and torso not possible -> pelvis/legs admitted as fallback.</summary>
 		public static bool AusweichAktiv;
 
 		private static string Text(float e)
@@ -5084,8 +5309,8 @@ namespace Zielhilfe
 
 		public Vector3 Ziel;
 
-		// Die echten Trefferkollider der Zone (Puffer, Anzahl gueltig) und der
-		// Vorhalt-/Kugelfall-Versatz, um den sie verschoben gemessen werden.
+		// The real hit colliders of the zone (buffer, number valid) and the
+		// lead/bullet drop offset by which they are measured shifted.
 		public Collider[] Kollider;
 
 		public int Anzahl;
@@ -5094,11 +5319,11 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Ein Trefferkollider als Flaeche in der Bildebene (Grad): Mitte M und die
-	/// Ellipse, in die sein EINBESCHRIEBENES Ellipsoid projiziert wird (inverse
-	/// Formmatrix A, B, C). Einbeschrieben heisst: liegt ein Punkt in der
-	/// Ellipse, liegt die Schusslinie sicher auf dem Kollider - "Rand 0" wird
-	/// nie behauptet, wenn der Strahl daneben geht. Halb = kleinste Halbachse.
+	/// A hit collider as an area in the image plane (degrees): center M and the
+	/// ellipse into which its INSCRIBED ellipsoid is projected (inverse
+	/// shape matrix A, B, C). Inscribed means: if a point lies in the
+	/// ellipse, the line of fire surely lies on the collider - "edge 0" is
+	/// never claimed when the ray misses. Halb = smallest semi-axis.
 	/// </summary>
 	internal struct Flaeche
 	{
@@ -5114,17 +5339,17 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Die Trefferzonen eines Gegners und ihr Winkelabstand zur Schusslinie.
+	/// The hit zones of an enemy and their angular distance to the line of fire.
 	///
-	/// Bisher wurde der Abstand zu EINEM Punkt gemessen (der Kopfbox). Auf 3 m
-	/// liegt der Kopf aber 8,5 Grad ueber der Brust - wer auf den Koerper zielt,
-	/// war damit weit ausserhalb jedes Radius, obwohl er direkt vor der
-	/// Trefferzone stand. Gemessen wird jetzt der Abstand zum RAND der Zone,
-	/// im Winkel - zu den ECHTEN Trefferkollidern der Zone (Projizieren /
-	/// RandFlaeche), nicht zu einer Huelle um alle: die Huelle der acht Kopf- und
-	/// Halsboxen war auf Mitteldistanz deutlich groesser als die Trefferflaeche
-	/// (Raid 02.11.: 12 von 25 Fehlschuessen auf 28-42 m meldeten "Rand 0").
-	/// Die Huelle dient nur noch fuer Entfernung und Rueckfall-Zielpunkt.
+	/// Previously the distance to ONE point (the head box) was measured. At 3 m,
+	/// however, the head is 8.5 degrees above the chest - whoever aimed at the body
+	/// was thereby far outside any radius, although standing right in front of the
+	/// hit zone. Now the distance to the EDGE of the zone is measured,
+	/// as an angle - to the REAL hit colliders of the zone (Projizieren /
+	/// RandFlaeche), not to a hull around all of them: the hull of the eight head and
+	/// neck boxes was significantly larger than the hit area at medium range
+	/// (raid 02.11.: 12 of 25 misses at 28-42 m reported "edge 0").
+	/// The hull now serves only for distance and fallback aim point.
 	/// </summary>
 	internal static class Trefferzonen
 	{
@@ -5166,7 +5391,7 @@ namespace Zielhilfe
 			EBodyPartColliderType.LeftForearm, EBodyPartColliderType.RightForearm
 		};
 
-		/// <summary>Kollidertypen je Koerperstelle (Zonen, auf die gezogen werden kann).</summary>
+		/// <summary>Collider types per body part (zones that can be pulled towards).</summary>
 		internal static EBodyPartColliderType[] Typen(Knochen k)
 		{
 			switch (k)
@@ -5184,11 +5409,11 @@ namespace Zielhilfe
 
 		private static readonly Collider[] _suchPuffer = new Collider[8];
 
-		/// <summary>Huelle um alle Kollider der genannten Typen.</summary>
+		/// <summary>Hull around all colliders of the given types.</summary>
 		internal static bool Huelle(Player p, EBodyPartColliderType[] typen, out Bounds huelle)
 		{
 			huelle = default(Bounds);
-			Dictionary<EBodyPartColliderType, BodyPartCollider> karte = p?.PlayerBones?.BodyPartCollidersDictionary;
+			Il2CppSystem.Collections.Generic.Dictionary<EBodyPartColliderType, BodyPartCollider> karte = p?.PlayerBones?.BodyPartCollidersDictionary;
 			if (karte == null)
 			{
 				return false;
@@ -5202,8 +5427,8 @@ namespace Zielhilfe
 					continue;
 				}
 				Bounds b = box.Collider.bounds;
-				// Unbrauchbare Huelle (Kollider ohne Ausdehnung oder weit weg
-				// vom Spieler) nicht mitnehmen.
+				// Do not include an unusable hull (colliders without extent or far
+				// from the player).
 				if (b.extents.sqrMagnitude < 1E-08f || (b.center - ort).sqrMagnitude > 9f)
 				{
 					continue;
@@ -5235,7 +5460,7 @@ namespace Zielhilfe
 			zone.Ziel = zone.Mitte;
 			zone.Versatz = versatz;
 			zone.Kollider = puffer;
-			Dictionary<EBodyPartColliderType, BodyPartCollider> karte = p.PlayerBones.BodyPartCollidersDictionary;
+			Il2CppSystem.Collections.Generic.Dictionary<EBodyPartColliderType, BodyPartCollider> karte = p.PlayerBones.BodyPartCollidersDictionary;
 			Vector3 ort = p.Position;
 			for (int i = 0; i < typen.Length && zone.Anzahl < puffer.Length; i++)
 			{
@@ -5247,8 +5472,8 @@ namespace Zielhilfe
 				{
 					continue;
 				}
-				// Bei "Zone nach Panzerung": Kopfboxen, die die eigene Patrone
-				// nicht durchschlaegt (Chance 0), sind keine Trefferflaeche.
+				// With "Zone nach Panzerung": head boxes that one's own cartridge
+				// does not penetrate (chance 0) are not a hit area.
 				if (nurDurchschlagbar && !Panzerung.Durchschlagbar(typen[i]))
 				{
 					continue;
@@ -5259,13 +5484,13 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Projiziert einen Trefferkollider in die Bildebene um die Schusslinie.
-		/// Box-, Kapsel- und Kugelkollider ueber ihre eigene Form (einbeschriebenes
-		/// Ellipsoid: Halbmasse der Box, bei der Kapsel Radius und halbe Hoehe),
-		/// die Halbachsen per Transform.TransformVector - das gilt fuer jede
-		/// Drehung und Skalierung des Knochens. Andere Kollider ueber ihre Bounds.
-		/// Die Form wird nicht ueber Physik abgefragt, also auch bei
-		/// abgeschalteten Kollidern richtig.
+		/// Projects a hit collider into the image plane around the line of fire.
+		/// Box, capsule and sphere colliders via their own shape (inscribed
+		/// ellipsoid: half extents of the box, for the capsule radius and half height),
+		/// the semi-axes via Transform.TransformVector - that holds for any
+		/// rotation and scaling of the bone. Other colliders via their bounds.
+		/// The shape is not queried through physics, so it is also correct
+		/// with disabled colliders.
 		/// </summary>
 		internal static bool Projizieren(Collider c, Vector3 versatz, Vector3 start, Vector3 richtung, float cos, out Flaeche f)
 		{
@@ -5277,7 +5502,7 @@ namespace Zielhilfe
 			return ProjizierenForm(mitte + versatz, a1, a2, a3, start, richtung, cos, out f);
 		}
 
-		/// <summary>Wie Projizieren, mit schon bestimmter Form (Mitte, Halbachsen).</summary>
+		/// <summary>Like Projizieren, with the shape already determined (center, semi-axes).</summary>
 		internal static bool ProjizierenForm(Vector3 mitte, Vector3 a1, Vector3 a2, Vector3 a3, Vector3 start, Vector3 richtung, float cos, out Flaeche f)
 		{
 			f = default(Flaeche);
@@ -5285,7 +5510,7 @@ namespace Zielhilfe
 			Vector2 v1 = Lage(start, richtung, cos, mitte + a1) - m;
 			Vector2 v2 = Lage(start, richtung, cos, mitte + a2) - m;
 			Vector2 v3 = Lage(start, richtung, cos, mitte + a3) - m;
-			// Projektion des Ellipsoids: Formmatrix Q = Summe v vT.
+			// Projection of the ellipsoid: shape matrix Q = sum v vT.
 			float q00 = v1.x * v1.x + v2.x * v2.x + v3.x * v3.x + 1E-08f;
 			float q01 = v1.x * v1.y + v2.x * v2.y + v3.x * v3.y;
 			float q11 = v1.y * v1.y + v2.y * v2.y + v3.y * v3.y + 1E-08f;
@@ -5305,9 +5530,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Form eines Trefferkolliders in Weltkoordinaten: Mitte und die drei
-		/// Halbachsen-Vektoren seines einbeschriebenen Ellipsoids (Box: Halbmasse,
-		/// Kapsel: Radius / halbe Hoehe, Kugel: Radius; sonst achsparallele Bounds).
+		/// Shape of a hit collider in world coordinates: center and the three
+		/// semi-axis vectors of its inscribed ellipsoid (box: half extents,
+		/// capsule: radius / half height, sphere: radius; otherwise axis-aligned bounds).
 		/// </summary>
 		internal static bool Form(Collider c, out Vector3 mitte, out Vector3 a1, out Vector3 a2, out Vector3 a3)
 		{
@@ -5373,9 +5598,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Abstand des Punktes p (Bildebene) zum Rand der Flaeche, 0 = darauf.
-		/// Gemessen entlang des Strahls von der Mitte - nie kleiner als der echte
-		/// Abstand, sagt also eher "daneben" als "drauf".
+		/// Distance of point p (image plane) to the edge of the area, 0 = on it.
+		/// Measured along the ray from the center - never smaller than the real
+		/// distance, so it says "off" rather than "on".
 		/// </summary>
 		internal static float RandFlaeche(ref Flaeche f, Vector2 p, out float q)
 		{
@@ -5389,9 +5614,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Lage eines Weltpunkts gegenueber der Schusslinie in Grad, in der
-		/// Bildebene: x = quer (Gieren mal cos Nicken, also echter Winkel),
-		/// y = hoch (Nicken, positiv = tiefer, wie Player.Rotation.y).
+		/// Position of a world point relative to the line of fire in degrees, in the
+		/// image plane: x = across (yaw times cos pitch, i.e. true angle),
+		/// y = up (pitch, positive = lower, like Player.Rotation.y).
 		/// </summary>
 		internal static Vector2 Lage(Vector3 start, Vector3 richtung, float cosNicken, Vector3 punkt)
 		{
@@ -5407,8 +5632,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Kleinster Randabstand (Grad) von einer Achse zu Kopf, Rumpf oder
-		/// Becken des Spielers, ohne Vorhalt. Fuer die Zielsuche.
+		/// Smallest edge distance (degrees) from an axis to head, torso or
+		/// pelvis of the player, without lead. For the target search.
 		/// </summary>
 		internal static bool KleinsterAbstand(Player p, Vector3 start, Vector3 richtung, out float rand, out float entfernung)
 		{
@@ -5443,37 +5668,37 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Echtes Soft Aim: faengt die eigene Mausbewegung ab und biegt sie ein
-	/// Stueck Richtung Ziel. Dreht nie von selbst - ohne Mausbewegung tut es
-	/// nichts.
+	/// Real Soft Aim: intercepts one's own mouse movement and bends it a
+	/// bit towards the target. Never turns on its own - without mouse movement it does
+	/// nothing.
 	///
-	/// DIE RECHNUNG (in Grad, in der Bildebene um die Schusslinie):
-	///   d    = Mausbewegung dieses Bildes, als Winkel
-	///   Zone = Ellipse um eine Trefferzone (Kopf, Rumpf, Becken), Abstand
-	///          delta zum RAND der Zone, Radius R ab dem Rand
-	///   prof = 1 - delta/R ausserhalb, innen min(1, Winkel zum Zielpunkt /
-	///          kleinere Halbachse) - zur Zielmitte hin auf 0, damit nichts klebt
-	///   w    = Staerke x prof x min(1, 1 + cos phi), hoechstens so viel, dass
-	///          der Zielvektor nicht ueber den Zielpunkt hinausschiebt
-	///   Schritt = w x (Richtung zum Zielpunkt) x |Schritt| + (1 - w) x Schritt
+	/// THE MATH (in degrees, in the image plane around the line of fire):
+	///   d    = mouse movement of this frame, as an angle
+	///   zone = ellipse around a hit zone (head, torso, pelvis), distance
+	///          delta to the EDGE of the zone, radius R from the edge
+	///   prof = 1 - delta/R outside, inside min(1, angle to aim point /
+	///          smaller semi-axis) - down to 0 toward the target center, so nothing sticks
+	///   w    = strength x prof x min(1, 1 + cos phi), at most so much that
+	///          the aim vector does not push beyond the aim point
+	///   step = w x (direction to aim point) x |step| + (1 - w) x step
 	///
-	/// Die WUNSCHZONE (Koerperstelle) hat Vorrang. Die naechstgelegene andere
-	/// Zone zieht nur als Rueckfall und wird mit (1 - prof der Wunschzone)
-	/// abgeblendet: auf 3 m, auf der Brust, ist der Kopf ausser Reichweite und
-	/// der Rumpf hilft; naehert man sich dem Kopf, uebernimmt er stufenlos.
-	/// Ohne den Vorrang zog der Rumpf beim waagerechten Schwenk am Kopf vorbei
-	/// die Bewegung nach unten (Simulation: bis 0,7 Grad) - das waere Kleben.
+	/// The DESIRED ZONE (body part) takes precedence. The nearest other
+	/// zone pulls only as a fallback and is faded out by (1 - prof of the
+	/// desired zone): at 3 m, on the chest, the head is out of reach and
+	/// the torso helps; approaching the head, it takes over seamlessly.
+	/// Without the precedence the torso, on a horizontal sweep past the head, pulled
+	/// the movement downward (simulation: up to 0.7 degrees) - that would be sticking.
 	///
-	/// Die Bewegung eines Bildes wird als STRECKE in Teilschritten integriert,
-	/// nicht nur an ihrem Anfang bewertet. Bei 400 Grad/s und 60 fps ist ein
-	/// Bild 6,7 Grad lang - laenger als das Fenster um den Kopf; die Rechnung
-	/// sah das Ziel dann an einem einzigen Punkt, und das Ergebnis hing an der
-	/// Bildrate (Simulation: 10 m, 150 Grad/s: +0,61 Grad bei 60 fps gegen
-	/// -0,01 bei 144). Mit Teilschritten: Abweichung zwischen 60/144/1000 fps
-	/// unter 0,05 Grad bis 150 Grad/s.
+	/// The movement of a frame is integrated as a SEGMENT in substeps,
+	/// not evaluated only at its start. At 400 degrees/s and 60 fps one
+	/// frame is 6.7 degrees long - longer than the window around the head; the math
+	/// then saw the target at a single point, and the result depended on the
+	/// frame rate (simulation: 10 m, 150 degrees/s: +0.61 degrees at 60 fps versus
+	/// -0.01 at 144). With substeps: difference between 60/144/1000 fps
+	/// below 0.05 degrees up to 150 degrees/s.
 	///
-	/// min(1, 1 + cos phi): beim Wegziehen laeuft die Anziehung aus - die
-	/// Bewegung wird nie umgekehrt, man kommt immer weg.
+	/// min(1, 1 + cos phi): when pulling away the attraction runs out - the
+	/// movement is never reversed, one can always get away.
 	/// </summary>
 	internal static class SoftAim
 	{
@@ -5485,17 +5710,17 @@ namespace Zielhilfe
 
 		private static int _anzahl;
 
-		// Index der Wunschzone in _zonen, -1 = keine (z. B. Kopf verdeckt).
+		// Index of the desired zone in _zonen, -1 = none (e.g. head covered).
 		private static int _wunsch = -1;
 
 		private static float _entfernung;
 
-		// Mitdrehen: Zieltempo (momentan, plus Aenderung des Vorhalts; ab 1.4.4), Feuerpunkt, geglaettete
-		// Drehraten (Grad/s, Drehraum von Player.Rotation: x quer, y hoch).
+		// Turning along: target velocity (instantaneous, plus change of lead; since 1.4.4), fireport, smoothed
+		// turn rates (degrees/s, rotation space of Player.Rotation: x across, y up).
 		private const float MitRuhe = 0.08f;
 
-		// Ab dieser Mausgeschwindigkeit weg von der Zone ist das Mitdrehen ganz
-		// abgeloest (wie im Simulationskern, "Wegziehen loest voll ab").
+		// From this mouse speed away from the zone, turning along is completely
+		// released (as in the simulation core, "pulling away releases fully").
 		private const float MitLoesen = 10f;
 
 		private static Vector3 _zielTempo;
@@ -5518,7 +5743,7 @@ namespace Zielhilfe
 
 		public static Vector2 MitGrad;
 
-		// Vorhalt des letzten Bildes, fuer dessen Aenderung je Sekunde (ab 1.4.4).
+		// Lead of the last frame, for its change per second (since 1.4.4).
 		private static Vector3 _vhLetzt;
 
 		private static float _vhZeit;
@@ -5529,15 +5754,15 @@ namespace Zielhilfe
 
 		private static Vector3 _vhRate;
 
-		// Obergrenze der Vorhalt-Aenderung (m/s). Laeufer erreichen ~7 m/s; mehr
-		// ist kein Laufen mehr, sondern ein Sprung der Rechnung.
+		// Upper limit of the lead change (m/s). Runners reach ~7 m/s; more
+		// is no longer running but a jump in the calculation.
 		private const float VorhaltAenderungMax = 10f;
 
 		/// <summary>
-		/// Wie schnell sich der Vorhalt aendert (m/s, Welt). 0, wenn einer der
-		/// beiden Vorhalte 0 ist (Vorhalt geht an oder aus: ein Sprung, kein
-		/// Bewegen - Spruenge holt der Magnet), bei zu grossem oder fehlendem
-		/// Zeitabstand, und hoechstens VorhaltAenderungMax.
+		/// How fast the lead changes (m/s, world). 0 if one of the
+		/// two leads is 0 (lead turns on or off: a jump, not a
+		/// movement - jumps are picked up by the magnet), on a too large or missing
+		/// time interval, and at most VorhaltAenderungMax.
 		/// </summary>
 		internal static Vector3 Vorhaltaenderung(Vector3 vorher, float tVorher, Vector3 jetzt, float tJetzt)
 		{
@@ -5558,11 +5783,11 @@ namespace Zielhilfe
 			return r;
 		}
 
-		/// <summary>Vergroesserung des aktiven Glases in diesem Bild (1 ohne Optik/Anschlag).</summary>
+		/// <summary>Magnification of the active optic in this frame (1 without optic/ADS).</summary>
 		public static float Zoom = 1f;
 
-		// Bestandteile der Korrektur dieses Bildes in Grad, Drehraum von
-		// Player.Rotation (x quer, y hoch) - fuer die Aufzeichnung.
+		// Components of this frame's correction in degrees, rotation space of
+		// Player.Rotation (x across, y up) - for the recording.
 		public static Vector2 TeilAnz, TeilReib, TeilMag, TeilSchub, TeilMit;
 
 		public static int TeilBild = -99;
@@ -5579,7 +5804,7 @@ namespace Zielhilfe
 
 		public static int WunschIndex => _wunsch;
 
-		// Einfang-Schub und Loesen nach Weg.
+		// Capture boost and release by distance.
 		private static float _schubBis = -1f;
 
 		private static bool _schubWar;
@@ -5603,7 +5828,7 @@ namespace Zielhilfe
 
 		private static bool _fehlerGemeldet;
 
-		// Diagnose: Stand des letzten abgefangenen Bildes.
+		// Diagnostics: state of the last intercepted frame.
 		public static bool HatZiel;
 
 		public static bool ImRadius;
@@ -5620,10 +5845,10 @@ namespace Zielhilfe
 
 		public static float MagnetGrad;
 
-		// Freizone (ab 1.4.5): Anteil 0..1 der Linie (1 = tief genug in der
-		// Wunschzone), Anteil der Bilder in der Freizone (gleitend, 5 s) und der
-		// Haltepunkt (Versatz Linie - Zielpunkt der Wunschzone, Bildebene in Grad),
-		// den der Magnet in der Freizone statt der Zonenmitte haelt.
+		// Free zone (since 1.4.5): share 0..1 of the line (1 = deep enough in the
+		// desired zone), share of frames in the free zone (sliding, 5 s) and the
+		// hold point (offset line - aim point of the desired zone, image plane in degrees),
+		// which the magnet holds in the free zone instead of the zone center.
 		public static float Frei;
 
 		private static float _freiQuote;
@@ -5642,8 +5867,8 @@ namespace Zielhilfe
 
 		private static int _diagBild = -99;
 
-		// Arbeitsfelder je Bild (keine Speicheranforderung im Eingabepfad).
-		// Je Zone die projizierten Trefferkollider.
+		// Work fields per frame (no memory allocation in the input path).
+		// Per zone the projected hit colliders.
 		private static readonly Flaeche[][] _f = { new Flaeche[8], new Flaeche[8], new Flaeche[8], new Flaeche[8] };
 
 		private static readonly int[] _nf = new int[4];
@@ -5652,23 +5877,23 @@ namespace Zielhilfe
 
 		private static readonly Vector2[] _a = new Vector2[4];
 
-		// Fangradius (Grad) und Entfernung (m, vom Feuerpunkt) je Zone.
+		// Capture radius (degrees) and distance (m, from the fireport) per zone.
 		private static readonly float[] _r = new float[4];
 
 		private static readonly float[] _e = new float[4];
 
-		/// <summary>Sicht zur Wunschzone in diesem Bild (frei / durch Material / verdeckt).</summary>
+		/// <summary>Sight to the desired zone in this frame (clear / through material / covered).</summary>
 		public static string SichtGrund = "";
 
 		/// <summary>
-		/// Sicht je Zone (Kopf, Rumpf, Becken, Beine) im letzten ZonenMerken:
-		/// 1 frei, 2 frei durch durchschiessbares Material, 0 verdeckt,
-		/// -1 nicht vorhanden bzw. von der Patrone nicht durchschlagbar.
+		/// Sight per zone (head, torso, pelvis, legs) in the last ZonenMerken:
+		/// 1 clear, 2 clear through shootable material, 0 covered,
+		/// -1 not present or not penetrable by the cartridge.
 		/// </summary>
 		public static readonly int[] SichtZonen = { -1, -1, -1, -1 };
 
-		// Zielunruhe: gleitender Mittelwert der quadrierten Abweichung der
-		// Schusslinie um ihr Mittel, gegenueber einem festen Koerperpunkt (0,5 s).
+		// Aim unrest: sliding average of the squared deviation of the
+		// line of fire around its mean, relative to a fixed body point (0.5 s).
 		private static float _winkelQ;
 
 		private static bool _ruheHat;
@@ -5677,7 +5902,7 @@ namespace Zielhilfe
 
 		private static Vector2 _ruheMittel;
 
-		/// <summary>Gemessene Zielunruhe je Achse (Grad, 1 Sigma).</summary>
+		/// <summary>Measured aim unrest per axis (degrees, 1 sigma).</summary>
 		public static float Unruhe => Mathf.Sqrt(Mathf.Max(0f, _winkelQ) * 0.5f);
 
 		public static float RadiusDiag = -1f;
@@ -5685,39 +5910,39 @@ namespace Zielhilfe
 		public static float RadiusMeterDiag = -1f;
 
 		/// <summary>
-		/// Trefferzonen des gewaehlten Gegners hinterlegen. wunsch = Index der
-		/// Zone der Koerperstelle oder -1.
+		/// Store hit zones of the chosen enemy. wunsch = index of the
+		/// zone of the body part, or -1.
 		/// </summary>
 		public static void Merken(Player ziel, Zone[] zonen, int anzahl, int wunsch, float entfernung, Vector3 zielTempo, Vector3 vorhalt)
 		{
-			if ((object)ziel != _mitZiel)
+			if (!Spiel.Gleich(ziel, _mitZiel))
 			{
-				// Neues Ziel: Glaettung der Drehraten neu beginnen - kein
-				// Uebertrag der alten Drehrate, keine Spitze.
+				// New target: restart the smoothing of the turn rates - no
+				// carry-over of the old turn rate, no spike.
 				_mitZiel = ziel;
 				_mitHat = false;
 				_zielRateG = Vector2.zero;
 				_vhHat = false;
-				// Zielwechsel: der naechste Eintritt in den Fangbereich loest den
-				// Einfang-Schub aus, der Loese-Weg beginnt bei 0.
+				// Target change: the next entry into the capture area triggers the
+				// capture boost, the release path starts at 0.
 				SchubLoesenZuruecksetzen();
 				_ruheHat = false;
 				_ankerHat = false;
 			}
-			// MITDREHEN FOLGT DEM ZIELPUNKT, NICHT EINEM ALTEN TEMPO (ab 1.4.4).
-			// Bis 1.4.3 kam hier das Vorhalt-Tempo an (0,12-0,15 s geglaettet) und
-			// wurde unten noch einmal 0,08 s geglaettet - zusammen ~0,23 s alt.
-			// Raid 08.11. (Lighthouse, Gegner sprintet quer auf 89-95 m, Zoom 6):
-			// der Gegner bremste und drehte, das Mitdrehen drehte noch 0,3 s mit
-			// +2,4 bis +0,7 Grad/s in die alte Richtung, der Magnet zog mit -2,6
-			// Grad/s dagegen, die Linie lag 0,15-0,19 Grad (25-30 cm) vor dem
-			// Zielpunkt -> Schuss 34 43 cm daneben. Ausserdem fehlte, dass sich der
-			// Zielpunkt auch durch den VORHALT bewegt (Vorhalt waechst beim
-			// Anlaufen, schrumpft beim Bremsen/Richtungswechsel).
-			// Jetzt: momentanes Tempo + Aenderung des Vorhalts je Sekunde; die
-			// Glaettung (MitRuhe) bleibt einmal. Nachgerechnet an allen
-			// Aufzeichnungen des Tages: Abstand Linie-Zielpunkt im Mittel (RMS)
-			// 10,1 -> 9,0 cm, Bilder ueber 10 cm 15 -> 8 %; Lighthouse 9,9 -> 6,8 cm.
+			// TURNING ALONG FOLLOWS THE AIM POINT, NOT AN OLD VELOCITY (since 1.4.4).
+			// Up to 1.4.3 the lead velocity arrived here (smoothed 0.12-0.15 s) and
+			// was smoothed another 0.08 s below - together ~0.23 s old.
+			// Raid 08.11. (Lighthouse, enemy sprints across at 89-95 m, zoom 6):
+			// the enemy braked and turned, turning along kept going for 0.3 s at
+			// +2.4 to +0.7 degrees/s in the old direction, the magnet pulled at -2.6
+			// degrees/s against it, the line lay 0.15-0.19 degrees (25-30 cm) ahead of the
+			// aim point -> shot 34 43 cm off. It was also missing that the
+			// aim point moves due to the LEAD as well (lead grows when
+			// starting to run, shrinks on braking/changing direction).
+			// Now: instantaneous velocity + change of lead per second; the
+			// smoothing (MitRuhe) remains once. Recomputed on all
+			// recordings of the day: distance line-aim point on average (RMS)
+			// 10.1 -> 9.0 cm, frames over 10 cm 15 -> 8 %; Lighthouse 9.9 -> 6.8 cm.
 			float jetzt = Time.time;
 			int bildJetzt = Time.frameCount;
 			if (bildJetzt != _vhBild)
@@ -5745,7 +5970,7 @@ namespace Zielhilfe
 			_ziel = null;
 			_anzahl = 0;
 			_bild = -99;
-			// Ohne Ziel keine Drehrate vom Ziel; beim Wiederaufnehmen frisch beginnen.
+			// Without a target no turn rate from the target; start fresh on resuming.
 			_mitZiel = null;
 			_mitHat = false;
 			_zielRateG = Vector2.zero;
@@ -5765,8 +5990,8 @@ namespace Zielhilfe
 
 		public static Vector2 RcsGrad;
 
-		// Rueckstoss-Ausgleich: Fenster ab eigenem Schuss, Auslenkung beim
-		// Fensterstart, bisher angewandte Summe (Grad, Drehraum).
+		// Recoil compensation: window from one's own shot, deflection at
+		// window start, sum applied so far (degrees, rotation space).
 		private static bool _rcsFenster;
 
 		private static bool _rcsSpitze;
@@ -5779,20 +6004,20 @@ namespace Zielhilfe
 
 
 		/// <summary>
-		/// Ist eine Schusswaffe schussbereit in der Hand? Belegt in Player.cs,
+		/// Is a firearm ready to fire in the hands? Evidenced in Player.cs,
 		/// Player.FirearmController:
-		///  - HandsController ist ein FirearmController (Messer, Granate, leere
-		///    Haende, Heilen/Benutzen haben eigene Controller-Klassen),
-		///  - CurrentOperation ist Idling, eine Feuer-Operation
-		///    (FireOperationBase) oder RechamberOperation (Repetieren zwischen
-		///    zwei Schuessen); Nachladen (BaseReloadOperation, InsertMag,
-		///    PullOutMag, LoadCartridge...), Stoerung (MalfunctionOperation),
-		///    Waffenwechsel (Remove/SpawnOperation), Zubehoer umbauen usw. fallen
-		///    damit heraus,
-		///  - IsInInteraction() = linke Hand beschaeftigt (Magazin/Munition
-		///    pruefen laeuft im Idling als Animation),
-		///  - Weapon.MalfState.State == None (gestoerte Waffe),
-		///  - kein Granatwerfer (andere Ballistik).
+		///  - HandsController is a FirearmController (knife, grenade, empty
+		///    hands, healing/using have their own controller classes),
+		///  - CurrentOperation is Idling, a fire operation
+		///    (FireOperationBase) or RechamberOperation (cycling the bolt between
+		///    two shots); reloading (BaseReloadOperation, InsertMag,
+		///    PullOutMag, LoadCartridge...), malfunction (MalfunctionOperation),
+		///    weapon switch (Remove/SpawnOperation), modding attachments etc. thereby
+		///    drop out,
+		///  - IsInInteraction() = left hand busy (checking magazine/ammo
+		///    runs as an animation during Idling),
+		///  - Weapon.MalfState.State == None (jammed weapon),
+		///  - no grenade launcher (different ballistics).
 		/// </summary>
 		public static bool WaffeBereit(Player ich, out string grund)
 		{
@@ -5842,9 +6067,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Eigene Drehrate aus der Aenderung von Player.Rotation zwischen zwei
-		/// aufeinanderfolgenden Bildern (enthaelt Maus, Hilfe und Rueckstoss-
-		/// Ausgleich), geglaettet mit 0,08 s. Jedes Bild aus dem Maus-Abgriff.
+		/// Own turn rate from the change of Player.Rotation between two
+		/// consecutive frames (includes mouse, assist and recoil
+		/// compensation), smoothed with 0.08 s. Every frame from the mouse hook.
 		/// </summary>
 		public static void EigeneDrehungMessen(Player ich)
 		{
@@ -5854,12 +6079,12 @@ namespace Zielhilfe
 			{
 				Vector2 delta = new Vector2(Mathf.DeltaAngle(_letzteRotation.x, rot.x),
 											Mathf.DeltaAngle(_letzteRotation.y, rot.y));
-				// Die Drehung, die die Hilfe im letzten Bild SELBST beigetragen hat
-				// (Magnet, Schub, Mitdrehen), zaehlt nicht als "eigene" Drehung.
-				// Sonst gleicht Mitdrehen gegen sich selbst ab: im Gleichgewicht nur
-				// 0,7/1,7 = 41 % der Zielgeschwindigkeit, den Rest muss der Magnet
-				// mit Verzug tragen (Aufzeichnung Interchange 03.11., 37 m, 6x,
-				// Gegner laeuft 3-4 Grad/s: Abstand Median 0,43, 90 % 1,16 Grad).
+				// The rotation that the assist ITSELF contributed in the last frame
+				// (magnet, boost, turning along) does not count as "own" rotation.
+				// Otherwise turning along is matched against itself: in equilibrium only
+				// 0.7/1.7 = 41 % of the target speed, the magnet has to carry
+				// the rest with lag (recording Interchange 03.11., 37 m, 6x,
+				// enemy running 3-4 degrees/s: distance median 0.43, 90 % 1.16 degrees).
 				if (Einstellungen.MitOhneHilfe.Value && TeilBild == Time.frameCount - 1)
 				{
 					delta -= TeilMag + TeilSchub + TeilMit;
@@ -5877,14 +6102,14 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Drehrate der Linie Feuerpunkt -> Zielpunkt (Grad/s, Drehraum: x =
-		/// Gieren, y = Nicken positiv nach unten). Gerechnet aus der RELATIVEN
-		/// Geschwindigkeit (Zieltempo samt Vorhalt-Aenderung, s. Merken, minus eigenes Tempo):
-		///   Gieren' = (rz vx - rx vz) / (rx^2 + rz^2)
-		///   Nicken' = -(vy |r|^2 - ry (r.v)) / (|r|^2 h),  h = sqrt(rx^2 + rz^2)
-		/// Das ist genau die Richtungsaenderung durch Bewegung - Spruenge des
-		/// Zielpunkts (andere Kopfbox, Vorhalt an/aus, Zonenwechsel, Teleport)
-		/// gehen nicht ein und erzeugen keine Spitze.
+		/// Turn rate of the line fireport -> aim point (degrees/s, rotation space: x =
+		/// yaw, y = pitch positive downward). Computed from the RELATIVE
+		/// velocity (target velocity incl. lead change, see Merken, minus own velocity):
+		///   yaw'   = (rz vx - rx vz) / (rx^2 + rz^2)
+		///   pitch' = -(vy |r|^2 - ry (r.v)) / (|r|^2 h),  h = sqrt(rx^2 + rz^2)
+		/// This is exactly the change of direction due to movement - jumps of the
+		/// aim point (other head box, lead on/off, zone change, teleport)
+		/// do not enter and create no spike.
 		/// </summary>
 		private static Vector2 Drehrate(Vector3 punkt, Vector3 relTempo)
 		{
@@ -5901,7 +6126,7 @@ namespace Zielhilfe
 			return new Vector2(gieren, nicken) * 57.29578f;
 		}
 
-		/// <summary>Vom Schussabgriff: eigener Schuss gefallen.</summary>
+		/// <summary>From the shot hook: own shot fired.</summary>
 		public static void EigenerSchuss()
 		{
 			if (!_rcsFenster)
@@ -5914,18 +6139,18 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Rueckstoss-Auslenkung der Kugelbahn im Drehraum von Player.Rotation
-		/// (Grad, quer/hoch) - NUR der Rueckstoss, nicht Schwanken oder Laufen.
-		/// Beleg ProceduralWeaponAnimation.ApplyComplexRotation:
+		/// Recoil deflection of the bullet path in the rotation space of Player.Rotation
+		/// (degrees, across/up) - ONLY the recoil, not sway or walking.
+		/// Evidence ProceduralWeaponAnimation.ApplyComplexRotation:
 		///   r = Shootingg.CurrentRecoilEffect.GetHandRotationRecoil()
 		///     + WeaponRecoilEffect.GetRotationRecoil()
-		///   (bei ShotNeedsFovAdjustments x und z: atan(tan(.) x Kompensation),
-		///   Kompensation = Player.RibcageScaleCurrentTarget, Player.cs:26023/26029)
-		///   DeferredRotate: WeaponRootAnim wird um Quaternion.Euler(Drehung x r) gedreht.
-		/// Hier wird diese Drehung an WeaponDirection rueckgaengig gemacht; beide
-		/// Richtungen laufen durch AdjustShotVectors wie im Schuss, die Differenz ist
-		/// die Auslenkung. Als aktuelle Drehung dient WeaponRootAnim.rotation (im
-		/// Spiel: die Drehung kurz davor) - Fehler zweiter Ordnung.
+		///   (with ShotNeedsFovAdjustments x and z: atan(tan(.) x compensation),
+		///   compensation = Player.RibcageScaleCurrentTarget, Player.cs:26023/26029)
+		///   DeferredRotate: WeaponRootAnim is rotated by Quaternion.Euler(rotation x r).
+		/// Here that rotation is undone on WeaponDirection; both
+		/// directions run through AdjustShotVectors as in the shot, the difference is
+		/// the deflection. WeaponRootAnim.rotation serves as the current rotation (in
+		/// the game: the rotation just before) - second order error.
 		/// </summary>
 		private static bool RueckstossAuslenkung(Player ich, out Vector2 auslenkung)
 		{
@@ -5967,14 +6192,14 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Rueckstoss-Ausgleich ueber die Mausbewegung. Aktiv nur im Fenster ab dem
-		/// eigenen Schuss (SchussAbgriff) bis die Rueckstoss-Auslenkung abgeklungen
-		/// ist, nie beim Sprinten (MovementContext.IsSprintEnabled). Die angewandte
-		/// Summe ist immer genau -Anteil x (Auslenkung jetzt - Auslenkung beim
-		/// Fensterstart): beim Ausschlag gegenlaeufig, beim Zurueckfedern genau so
-		/// viel zurueck, wie ausgeglichen wurde - nie mehr; beim Schliessen des
-		/// Fensters wird der Rest zurueckgegeben. Kein Nettoversatz.
-		/// Liefert Mauseingabe-Einheiten (wie d in Korrigieren).
+		/// Recoil compensation via mouse movement. Active only in the window from one's
+		/// own shot (SchussAbgriff) until the recoil deflection has
+		/// decayed, never while sprinting (MovementContext.IsSprintEnabled). The applied
+		/// sum is always exactly -share x (deflection now - deflection at
+		/// window start): counteracting on the kick, on spring-back giving back exactly
+		/// as much as was compensated - never more; when the
+		/// window closes the rest is returned. No net offset.
+		/// Returns mouse input units (like d in Korrigieren).
 		/// </summary>
 		public static Vector2 RcsSchritt(Player ich)
 		{
@@ -5991,8 +6216,8 @@ namespace Zielhilfe
 			}
 			if ((px <= 0f && py <= 0f) || sprint || !_rcsFenster)
 			{
-				// Beim Sprinten (oder ausgeschaltet) Fenster schliessen ohne
-				// Rueckgabe - der Rueckstoss bleibt dann wie im Spiel stehen.
+				// While sprinting (or switched off) close the window without
+				// giving back - the recoil then stays as in the game.
 				_rcsFenster = false;
 				_rcsSumme = Vector2.zero;
 				return Vector2.zero;
@@ -6005,8 +6230,8 @@ namespace Zielhilfe
 			}
 			if (_rcsStartOffen)
 			{
-				// Erstes Bild nach dem Schuss: Bezug merken (der Ausschlag kommt
-				// erst mit dem naechsten Bild der Waffenanimation).
+				// First frame after the shot: remember the reference (the kick only comes
+				// with the next frame of the weapon animation).
 				_rcsStartOffen = false;
 				_rcsStart = a;
 				_rcsSumme = Vector2.zero;
@@ -6022,7 +6247,7 @@ namespace Zielhilfe
 			}
 			else if (_rcsSpitze)
 			{
-				// Abgeklungen: den kleinen Rest zurueckgeben und schliessen.
+				// Decayed: return the small remainder and close.
 				schritt -= _rcsSumme;
 				_rcsSumme = Vector2.zero;
 				_rcsFenster = false;
@@ -6047,10 +6272,10 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Profil einer Zone am Punkt p: 0 ausserhalb des Radius, sonst
-		/// 1 - delta/R (aussen) bzw. min(1, Winkel zum Zielpunkt / kleinere
-		/// Halbachse) (innen). Liefert die Richtung zum Zielpunkt und dessen
-		/// Winkelabstand.
+		/// Profile of a zone at point p: 0 outside the radius, otherwise
+		/// 1 - delta/R (outside) or min(1, angle to aim point / smaller
+		/// semi-axis) (inside). Returns the direction to the aim point and its
+		/// angular distance.
 		/// </summary>
 		private static float Profil(int i, Vector2 p, out Vector2 e, out float winkel, out float innen, out float rand)
 		{
@@ -6075,8 +6300,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Kleinster Randabstand des Punktes p zu den Trefferkollidern der Zone;
-		/// drin = p liegt nachweislich auf einem davon.
+		/// Smallest edge distance of point p to the hit colliders of the zone;
+		/// drin = p demonstrably lies on one of them.
 		/// </summary>
 		private static float ZonenRand(int i, Vector2 p, out bool drin)
 		{
@@ -6100,9 +6325,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Lage der Schusslinie gegenueber den hinterlegten Zonen bestimmen:
-		/// fuellt die Arbeitsfelder (_m, _h, _a) und die Diagnosewerte. Falsch,
-		/// wenn kein frisches Ziel oder keine Feuerwaffe da ist.
+		/// Determine the position of the line of fire relative to the stored zones:
+		/// fills the work fields (_m, _h, _a) and the diagnostic values. False
+		/// if there is no fresh target or no firearm.
 		/// </summary>
 		private static bool LageBestimmen(Player ich, out float cos, out float kleinste)
 		{
@@ -6114,9 +6339,9 @@ namespace Zielhilfe
 			Rand = -1f;
 			RandWunsch = -1f;
 			Winkel = -1f;
-			// Zielsuche (Update) und Eingabe laufen beide im Update-Schritt von
-			// Unity, in nicht festgelegter Reihenfolge. Ein Ziel aus diesem oder
-			// dem vorigen Bild gilt; alles Aeltere ist verworfen.
+			// Target search (Update) and input both run in Unity's Update
+			// step, in unspecified order. A target from this or
+			// the previous frame counts; anything older is discarded.
 			if (_ziel == null || _anzahl == 0 || Time.frameCount - _bild > 1
 				|| _ziel.HealthController == null || !_ziel.HealthController.IsAlive)
 			{
@@ -6149,14 +6374,14 @@ namespace Zielhilfe
 				}
 				if (_nf[i] == 0)
 				{
-					// Kein Kollider projizierbar: Zone zaehlt in diesem Bild nicht.
+					// No collider projectable: the zone does not count in this frame.
 					_r[i] = 0f;
 					_klein[i] = 0.01f;
 				}
 				kleinste = Mathf.Min(kleinste, _klein[i]);
 			}
-			// Fuehrende Zone nach derselben Regel wie die Rechnung: die
-			// Wunschzone, wenn sie im Radius liegt, sonst die naechstgelegene.
+			// Leading zone by the same rule as the math: the
+			// desired zone if it lies within the radius, otherwise the nearest.
 			int fuehrt = -1;
 			float naechste = float.MaxValue;
 			for (int i = 0; i < _anzahl; i++)
@@ -6185,14 +6410,14 @@ namespace Zielhilfe
 				RadiusMeterDiag = _e[fuehrt] * Mathf.Tan(_r[fuehrt] * 0.017453292f);
 			}
 			ImRadius = fuehrt >= 0 && Rand >= 0f && Rand < _r[fuehrt];
-			// Zielunruhe: Lage der Schusslinie gegenueber einem FESTEN Koerperpunkt
-			// (Mitte der Rumpf-Huelle ohne Vorhalt), gemessen als Abweichung um ihr
-			// gleitendes Mittel (0,5 s). Bisher wurde der Restfehler zum Zielpunkt
-			// der fuehrenden Zone genommen - der springt bei jeder Zonen- oder
-			// Kopfbox-Wahl, und dieser Sprung zaehlte als "Unruhe" und veraenderte
-			// ueber die Trefferanteile wieder die Wahl (Rueckkopplung, Raid 02.11.:
-			// 13,9 Zonenwechsel/s auf 166 m). Der feste Punkt haengt von der Wahl
-			// nicht ab; uebrig bleibt Schwanken, Atmen, Rueckstoss.
+			// Aim unrest: position of the line of fire relative to a FIXED body point
+			// (center of the torso hull without lead), measured as deviation around its
+			// sliding mean (0.5 s). Previously the residual error to the aim point
+			// of the leading zone was taken - that jumps on every zone or
+			// head box choice, and this jump counted as "unrest" and in turn changed
+			// the choice via the hit shares (feedback, raid 02.11.:
+			// 13.9 zone switches/s at 166 m). The fixed point does not depend
+			// on the choice; what remains is sway, breathing, recoil.
 			{
 				int bezug = -1;
 				for (int i = 0; i < _anzahl; i++)
@@ -6208,7 +6433,7 @@ namespace Zielhilfe
 				}
 				Vector2 lage = Trefferzonen.Lage(start, richtung, cos, _zonen[bezug].Mitte - _zonen[bezug].Versatz);
 				float tq = 1f - Mathf.Exp((0f - Time.deltaTime) / 0.5f);
-				if (!_ruheHat || (object)_ruheZiel != _ziel)
+				if (!_ruheHat || !Spiel.Gleich(_ruheZiel, _ziel))
 				{
 					_ruheHat = true;
 					_ruheZiel = _ziel;
@@ -6224,9 +6449,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Biegt die Mausbewegung d (Eingabe-Einheiten, Vorzeichen wie an
-		/// Player.Rotate) Richtung Ziel und legt den Halte-Magnet dazu.
-		/// Wahr, wenn d veraendert wurde.
+		/// Bends the mouse movement d (input units, sign as passed to
+		/// Player.Rotate) towards the target and adds the hold magnet.
+		/// True if d was changed.
 		/// </summary>
 		public static bool Korrigieren(Player ich, ref Vector2 d)
 		{
@@ -6244,8 +6469,8 @@ namespace Zielhilfe
 				_ankerHat = false;
 				return false;
 			}
-			// Eingabe -> Grad: genau die Umrechnung aus MovementState.ClampRotation
-			// (ApplyExternalSense = GetRotationMultiplier, mal StateSensitivity).
+			// Input -> degrees: exactly the conversion from MovementState.ClampRotation
+			// (ApplyExternalSense = GetRotationMultiplier, times StateSensitivity).
 			MovementState zustand = ich.CurrentManagedState;
 			float k = ich.GetRotationMultiplier() * ((zustand != null) ? zustand.StateSensitivity : 1f);
 			RohGrad = d * k;
@@ -6257,7 +6482,7 @@ namespace Zielhilfe
 			}
 			Einstellungen.Werte werte = Einstellungen.Aktiv();
 			float magnetMax = Mathf.Max(0f, werte.Magnet);
-			// Vergroesserung des aktiven Glases (SightComponent.GetCurrentOpticZoom).
+			// Magnification of the active optic (SightComponent.GetCurrentOpticZoom).
 			Zoom = 1f;
 			try
 			{
@@ -6280,40 +6505,40 @@ namespace Zielhilfe
 			bool bewegt = d.x != 0f || d.y != 0f;
 			if (!bewegt && magnetMax <= 0f && werte.MitAnteil <= 0f)
 			{
-				// Keine Mausbewegung, kein Magnet, kein Mitdrehen - nichts tun.
+				// No mouse movement, no magnet, no turning along - do nothing.
 				return false;
 			}
 
-			// In die Bildebene (echte Winkel): quer mal cos(Nicken).
+			// Into the image plane (true angles): across times cos(pitch).
 			Vector2 dW = new Vector2(d.x * k * cos, d.y * k);
 			float laenge = dW.magnitude;
 			Vector2 dRicht = bewegt ? (dW / laenge) : Vector2.zero;
 			float staerke = Mathf.Clamp01(werte.Staerke);
-			// Reibung ist ein Anteil der Bewegung; im Glas wird aber der Bereich, in
-			// dem sie greift, um die Vergroesserung groesser, und jede Feinkorrektur
-			// dort wird gebremst. Darum durch den Zoom geteilt (Simulation 6x:
-			// geschluckte Eigenbewegung 32 -> 19 %, Kopf beim Verfolgen gleich).
+			// Friction is a share of the movement; through an optic, however, the area in
+			// which it acts becomes larger by the magnification, and every fine correction
+			// there is slowed. Therefore divided by the zoom (simulation 6x:
+			// swallowed own movement 32 -> 19 %, head when tracking the same).
 			float reibungMax = Mathf.Clamp01(werte.Reibung) / Mathf.Max(1f, Zoom);
 			Vector2 p = Vector2.zero;
 
-			// --- 1. Die eigene Bewegung umbiegen (nur wenn die Maus sich bewegt) ---
+			// --- 1. Bend one's own movement (only if the mouse moves) ---
 			if (bewegt)
 			{
-				// Teilschritte: ein Viertel der kleinsten Zonen-Halbachse, hoechstens 64.
+				// Substeps: a quarter of the smallest zone semi-axis, at most 64.
 				float schritt = Mathf.Max(0.005f, 0.25f * kleinste);
 				int n = Mathf.Clamp(Mathf.CeilToInt(laenge / schritt), 1, 64);
 				float l = laenge / n;
 				bool ersterSchritt = true;
 				for (int s = 0; s < n; s++)
 				{
-					// Wunschzone mit Vorrang ...
+					// Desired zone with precedence ...
 					float profW = 0f, innenW = 0f, winkelW = 0f;
 					Vector2 eW = Vector2.zero;
 					if (_wunsch >= 0 && _wunsch < _anzahl)
 					{
 						profW = Profil(_wunsch, p, out eW, out winkelW, out innenW, out _);
 					}
-					// ... und die naechstgelegene andere Zone als Rueckfall.
+					// ... and the nearest other zone as fallback.
 					float profR = 0f, innenR = 0f, winkelR = 0f, randR = float.MaxValue;
 					Vector2 eR = Vector2.zero;
 					for (int i = 0; i < _anzahl; i++)
@@ -6333,15 +6558,15 @@ namespace Zielhilfe
 						}
 					}
 					profR *= 1f - profW;
-					// Freizone: tief in der Wunschzone wirken Anziehung und Reibung
-					// nicht, zum Rand (Sicherheitsrand) blenden sie wieder ein.
+					// Free zone: deep in the desired zone, attraction and friction
+					// do not act, towards the edge (safety margin) they fade back in.
 					float fr = 1f - FreiAnteil(p);
 					profW *= fr;
 					profR *= fr;
 
 					Vector2 st = dRicht * l;
-					// Reibung: Anteil quer oder weg von der fuehrenden Zone bremsen,
-					// den Anteil zu ihr hin nie.
+					// Friction: slow the share across or away from the leading zone,
+					// never the share towards it.
 					if (reibungMax > 0f && (profW > 0f || profR > 0f))
 					{
 						bool wFuehrt = profW >= profR;
@@ -6375,7 +6600,7 @@ namespace Zielhilfe
 					ersterSchritt = false;
 					p += st;
 				}
-				// Deckel fuer die Aenderung der eigenen Bewegung, in Grad je Sekunde.
+				// Cap for the change of one's own movement, in degrees per second.
 				Vector2 aenderung = p - dW;
 				float deckel = zugDeckel * dt;
 				float betrag = aenderung.magnitude;
@@ -6387,7 +6612,7 @@ namespace Zielhilfe
 				}
 			}
 
-			// --- Drehrate der Ziellinie (fuer Loesen nach Weg und Mitdrehen) ---
+			// --- Turn rate of the aim line (for release by distance and turning along) ---
 			ZielRate = Vector2.zero;
 			{
 				int fz = (_wunsch >= 0 && _wunsch < _anzahl) ? _wunsch : 0;
@@ -6403,18 +6628,18 @@ namespace Zielhilfe
 				ZielRate = _zielRateG;
 			}
 
-			// --- Loesen nach Weg und Einfang-Schub (Wunschzone) -------------------
-			// Weg weg von der Zone: Summe = max(0, Summe x e^(-dt/0,5) + weg), nur im
-			// Fangbereich gezaehlt. weg = Mausweg von der Zone weg - aber nur, soweit
-			// er das AUCH relativ zur Bewegung des Ziels ist (das Kleinere von beiden):
-			// wer einen laufenden Gegner verfolgt und dabei vor der Kopfmitte liegt,
-			// bewegt sich absolut "weg", relativ nicht; wer hinterherhaengt, relativ
-			// "weg", absolut nicht. Beides ist kein Wegziehen (Simulation: sonst
-			// 30 m laufend 66 -> 55 % bzw. 10 m 98 -> 84 %). Zur Zone hin baut ab.
-			// Ab Schwelle gelöst (Magnet, Mitdrehen, Schub aus), wieder an unter der
-			// Haelfte. Einfang-Schub: Eintritt in den Fangbereich -> fuer die Dauer
-			// hoeherer Magnet-Deckel; Abbruch bei >= 10 Grad/s weg von der Zone oder
-			// wenn geloest.
+			// --- Release by distance and capture boost (desired zone) --------------
+			// Path away from the zone: sum = max(0, sum x e^(-dt/0.5) + away), counted only
+			// within the capture area. away = mouse path away from the zone - but only as far as
+			// it is ALSO that relative to the target's movement (the smaller of the two):
+			// whoever tracks a running enemy and is ahead of the head center
+			// moves "away" in absolute terms, not relatively; whoever lags behind moves
+			// "away" relatively, not absolutely. Neither is pulling away (simulation: otherwise
+			// 30 m running 66 -> 55 % and 10 m 98 -> 84 %). Towards the zone it decays.
+			// From the threshold on released (magnet, turning along, boost off), back on below
+			// half of it. Capture boost: entry into the capture area -> higher magnet cap
+			// for the duration; abort at >= 10 degrees/s away from the zone or
+			// when released.
 			{
 				float innenS = 0f;
 				Vector2 eS = Vector2.zero;
@@ -6433,10 +6658,10 @@ namespace Zielhilfe
 						float absolut = 0f - Vector2.Dot(dW, eS);
 						float relativ = 0f - Vector2.Dot(dW - zielWeg, eS);
 						weg = (absolut > 0f) ? Mathf.Max(0f, Mathf.Min(absolut, relativ)) : absolut;
-						// Im Bildschirm-Mass: bei Vergroesserung Z ist dieselbe Handbewegung
-						// nur 1/Z Grad - die 2 Grad Schwelle loeste bei 6x praktisch nie
-						// (Aufzeichnung Sandbox 02.11.: 0 Bilder geloest). Simulation 6x:
-						// geschluckte Eigenbewegung 90 -> 32 %, Kopf beim Verfolgen gleich.
+						// In screen measure: at magnification Z the same hand movement is
+						// only 1/Z degrees - the 2 degree threshold practically never released at 6x
+						// (recording Sandbox 02.11.: 0 frames released). Simulation 6x:
+						// swallowed own movement 90 -> 32 %, head when tracking the same.
 						weg *= Mathf.Max(1f, Zoom);
 					}
 					_wegSumme = Mathf.Max(0f, _wegSumme * Mathf.Exp((0f - dt) / 0.5f) + weg);
@@ -6448,7 +6673,7 @@ namespace Zielhilfe
 					{
 						_geloest = false;
 					}
-					// Maus ruhig -> sofort wieder greifen (nicht erst nach dem Abklingen).
+					// Mouse calm -> grab again at once (not only after decaying).
 					_ruhe = bewegt ? 0f : _ruhe + dt;
 					float wieder = Einstellungen.SoftWiedergreifen.Value;
 					if (_geloest && !bewegt && wieder > 0f && _ruhe >= wieder)
@@ -6483,26 +6708,26 @@ namespace Zielhilfe
 				}
 			}
 
-			// --- 2. Halte-Magnet: auch bei stiller Maus ---------------------------
-			// Gemessen wird die echte Schusslinie (Feuerpunkt + Laufrichtung nach
-			// AdjustShotVectors) - Rueckstoss und Schwanken stecken darin schon.
-			// Der Magnet holt sie mit der Zeitkonstante zurueck aufs Ziel; das ist
-			// der Rueckstoss- und Schwankausgleich dieser Art, ohne Versatz-Rechnung
-			// daneben (die brauchten nur die alten Arten, weil sie die KAMERA
-			// stellten). Exponentiell: kommt nie ueber den Zielpunkt hinaus,
-			// unabhaengig von der Bildrate.
-			// Wer vom Ziel wegzieht, schwaecht ihn ab: Gewicht 1 - (1 - g) x
-			// min(1, Mausgeschwindigkeit / Deckel), g = min(1, 1 + cos phi).
-			// --- Freizone: Haltepunkt nachfuehren -------------------------------
-			// Liegt der vorhergesagte Einschlag tief genug in der Wunschzone, haelt
-			// der Magnet die Linie an dem Punkt, an den der Spieler sie gelegt hat:
-			// der Haltepunkt wandert mit der EIGENEN Mausbewegung (dW, ohne Hilfe
-			// und ohne RCS) und bleibt in der Freizone. Rueckstoss und Schwanken
-			// stecken nicht in dW - die holt der Magnet weiter zurueck, aber auf den
-			// Haltepunkt statt auf die Zonenmitte. Kaan 08.11.: "versucht selbst
-			// nachzujustieren, wurde zurueckgezogen". Simulation 30 m, stille Maus,
-			// Dauerfeuer: Kopf 98 % ohne Freizone, 92 % mit Freizone ohne Haltepunkt,
-			// 96 % mit Haltepunkt.
+			// --- 2. Hold magnet: also with a still mouse ---------------------------
+			// What is measured is the real line of fire (fireport + barrel direction after
+			// AdjustShotVectors) - recoil and sway are already in it.
+			// The magnet brings it back to the target with the time constant; that is
+			// the recoil and sway compensation of this mode, without an offset calculation
+			// beside it (only the old modes needed those, because they set the
+			// CAMERA). Exponential: never goes past the aim point,
+			// independent of the frame rate.
+			// Whoever pulls away from the target weakens it: weight 1 - (1 - g) x
+			// min(1, mouse speed / cap), g = min(1, 1 + cos phi).
+			// --- Free zone: update the hold point -------------------------------
+			// If the predicted impact lies deep enough in the desired zone,
+			// the magnet holds the line at the point where the player put it:
+			// the hold point moves with one's OWN mouse movement (dW, without assist
+			// and without RCS) and stays in the free zone. Recoil and sway
+			// are not in dW - the magnet still brings those back, but to the
+			// hold point instead of the zone center. Kaan 08.11.: "tried to readjust
+			// myself, got pulled back". Simulation 30 m, still mouse,
+			// full auto: head 98 % without free zone, 92 % with free zone without hold point,
+			// 96 % with hold point.
 			bool ankerWirkt = FreizoneSchritt(dW, dt);
 
 			Vector2 magnet = Vector2.zero;
@@ -6542,7 +6767,7 @@ namespace Zielhilfe
 				magnet = Weichen(MagnetTeil(eW, winkelW, innenW, anteil, magnetMax, dt, dRicht, tempo)
 					+ MagnetTeil(eR, winkelR, innenR, anteil, magnetMax, dt, dRicht, tempo), dW, dt, cos);
 				MagnetGrad = magnet.magnitude / dt;
-				// Anteil des Einfang-Schubs: Unterschied zum normalen Deckel.
+				// Share of the capture boost: difference to the normal cap.
 				float normal = Mathf.Max(0f, werte.Magnet);
 				if (magnetMax > normal)
 				{
@@ -6557,13 +6782,13 @@ namespace Zielhilfe
 				}
 			}
 
-			// --- 3. Mitdrehen bei bewegten Zielen ------------------------------
-			// m = Anteil x (Drehrate zum Ziel - eigene Drehrate), beide geglaettet
-			// (0,08 s), mal Verlauf der Zone wie beim Magnet (innen 1, zum
-			// Radiusrand auf 0; Rueckfallzone mit (1 - Verlauf der Wunschzone)),
-			// gedeckelt; beim Wegziehen VON DER ZONE abgeloest:
-			//   x (1 - (1 - g) x min(1, Mausgeschwindigkeit / 10 Grad/s)),
-			//   g = min(1, 1 + cos(Mausrichtung, Richtung zur Zone)).
+			// --- 3. Turning along for moving targets ----------------------------
+			// m = share x (turn rate to target - own turn rate), both smoothed
+			// (0.08 s), times the falloff of the zone as for the magnet (inside 1, down to
+			// 0 at the radius edge; fallback zone with (1 - falloff of the desired zone)),
+			// capped; released when pulling away FROM THE ZONE:
+			//   x (1 - (1 - g) x min(1, mouse speed / 10 degrees/s)),
+			//   g = min(1, 1 + cos(mouse direction, direction to zone)).
 			Vector2 mit = Vector2.zero;
 			if (werte.MitAnteil > 0f && mitDeckel > 0f && !_geloest)
 			{
@@ -6592,11 +6817,11 @@ namespace Zielhilfe
 				float verlauf = innenW + innenR * (1f - innenW);
 				if (verlauf > 0f)
 				{
-					// Nur entlang der Bewegung des ZIELS (mit Vorzeichen): bei stehendem
-					// Ziel war die Differenz = -eigene Drehrate und bremste jede eigene
-					// Bewegung (Simulation: 37 % jeder Schwenkbewegung; Aufzeichnung
-					// Sandbox: 164 Bilder gegen die Bewegung). Quer zur Zielbewegung
-					// und bei ruhendem Ziel gibt es kein Mitdrehen; Verfolgen unveraendert.
+					// Only along the movement of the TARGET (with sign): with a standing
+					// target the difference was = -own turn rate and slowed every own
+					// movement (simulation: 37 % of every sweep movement; recording
+					// Sandbox: 164 frames against the movement). Across the target movement
+					// and with a resting target there is no turning along; tracking unchanged.
 					Vector2 diff = Vector2.zero;
 					float zr = _zielRateG.magnitude;
 					if (zr > 1E-03f)
@@ -6604,7 +6829,7 @@ namespace Zielhilfe
 						Vector2 zrRicht = _zielRateG / zr;
 						diff = zrRicht * Vector2.Dot(_zielRateG - _eigenRateG, zrRicht) * Mathf.Min(1f, zr / 1f);
 					}
-					// In die Bildebene (quer mal cos Nicken) wie die Mausbewegung.
+					// Into the image plane (across times cos pitch) like the mouse movement.
 					Vector2 rate = new Vector2(diff.x * cos, diff.y) * (Mathf.Clamp01(werte.MitAnteil) * verlauf);
 					float betrag = rate.magnitude;
 					if (betrag > mitDeckel)
@@ -6615,12 +6840,12 @@ namespace Zielhilfe
 					{
 						Vector2 e = (innenW > 0f) ? eW : eR;
 						float g = Mathf.Min(1f, 1f + Vector2.Dot(dRicht, e));
-						// Das ist das "nie gegen die eigene Bewegung": wer von der
-						// Zone wegzieht, loest es ab. KEIN zusaetzliches Abschneiden
-						// gegen die Mausrichtung - nach einem Haken des Gegners zieht
-						// die Hand noch in die alte Richtung, genau dann hilft das
-						// Mitdrehen (Simulation Zickzack 30 m: 28 -> 34 % mit,
-						// nur 29 % mit Abschneiden; Wegdrehen unveraendert).
+						// This is the "never against one's own movement": whoever pulls away from the
+						// zone releases it. NO additional clipping
+						// against the mouse direction - after the enemy cuts back, the hand
+						// still moves in the old direction, and exactly then turning
+						// along helps (simulation zigzag 30 m: 28 -> 34 % with it,
+						// only 29 % with clipping; turning away unchanged).
 						rate *= 1f - (1f - g) * Mathf.Min(1f, (laenge / dt) / MitLoesen);
 					}
 					mit = rate * dt;
@@ -6647,14 +6872,14 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Freizone: 1, wenn der Punkt p (Bildebene, relativ zur Schusslinie) um
-		/// mindestens den Sicherheitsrand tief in einem Trefferkollider der
-		/// Wunschzone liegt; zum Rand weich (smoothstep) auf 0, ausserhalb 0.
-		/// Tiefe je Kollider = (1 - q) x kleinste Halbachse: der Punkt liegt auf
-		/// der um q verkleinerten Ellipse, deren Abstand zum Rand mindestens
-		/// (1 - q) x kleinste Halbachse ist. Rand = Anteil der Zonenbreite
-		/// (2 x groesste der kleinsten Halbachsen), mindestens 2 cm am Ziel,
-		/// hoechstens 90 % der halben Breite.
+		/// Free zone: 1 if point p (image plane, relative to the line of fire) lies at least
+		/// the safety margin deep inside a hit collider of the
+		/// desired zone; soft (smoothstep) down to 0 towards the edge, 0 outside.
+		/// Depth per collider = (1 - q) x smallest semi-axis: the point lies on
+		/// the ellipse shrunk by q, whose distance to the edge is at least
+		/// (1 - q) x smallest semi-axis. Margin = share of the zone width
+		/// (2 x largest of the smallest semi-axes), at least 2 cm at the target,
+		/// at most 90 % of half the width.
 		/// </summary>
 		internal static float FreiAnteil(Vector2 p)
 		{
@@ -6689,10 +6914,10 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Freizone je Bild: Frei an der Linie bestimmen, den Haltepunkt mit der
-		/// eigenen Mausbewegung dW (Bildebene, Grad) nachfuehren und in der
-		/// Freizone halten, Anteil der Bilder mitzaehlen. Wahr = der Magnet haelt
-		/// auf den Haltepunkt (HaltZiel) statt auf den Zielpunkt.
+		/// Free zone per frame: determine Frei at the line, move the hold point with
+		/// one's own mouse movement dW (image plane, degrees) and keep it in the
+		/// free zone, count the share of frames. True = the magnet holds
+		/// on the hold point (HaltZiel) instead of the aim point.
 		/// </summary>
 		internal static bool FreizoneSchritt(Vector2 dW, float dt)
 		{
@@ -6725,9 +6950,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Richtung und Winkel, auf die der Magnet in der Freizone zieht: der
-		/// Haltepunkt, zum Rand der Freizone weich zurueck auf den Zielpunkt
-		/// (Frei -> 0 am Zonenrand, kein Sprung).
+		/// Direction and angle the magnet pulls to in the free zone: the
+		/// hold point, softly back to the aim point towards the edge of the free zone
+		/// (Frei -> 0 at the zone edge, no jump).
 		/// </summary>
 		internal static void HaltZiel(out Vector2 e, out float winkel)
 		{
@@ -6737,8 +6962,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Haltepunkt in der Freizone halten: liegt er ausserhalb, wird er zum
-		/// Zielpunkt hin verkuerzt, bis er wieder ganz frei liegt (Halbierung).
+		/// Keep the hold point in the free zone: if it lies outside, it is shortened
+		/// towards the aim point until it is fully free again (bisection).
 		/// </summary>
 		private static void AnkerBegrenzen()
 		{
@@ -6764,10 +6989,10 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Magnet bei aktiver eigener Maus: Bewegt sich die Hand relativ zum Ziel
-		/// schneller als "Magnet weicht eigener Maus ab" (Bildschirm-Mass: Grad/s x
-		/// Zoom), wird der Anteil des Magnets GEGEN diese Bewegung herausgenommen;
-		/// quer dazu zieht er weiter. Bei stiller/zitternder Maus unveraendert.
+		/// Magnet with one's own mouse active: if the hand moves relative to the target
+		/// faster than "Magnet weicht eigener Maus ab" (screen measure: degrees/s x
+		/// zoom), the magnet's share AGAINST this movement is removed;
+		/// across it, it keeps pulling. With a still/trembling mouse unchanged.
 		/// </summary>
 		private static Vector2 Weichen(Vector2 magnet, Vector2 dW, float dt, float cos)
 		{
@@ -6776,11 +7001,11 @@ namespace Zielhilfe
 			{
 				return magnet;
 			}
-			// Nur wenn die EIGENE Maus wirklich steuert. Frueher wurde allein die
-			// Bewegung relativ zum Ziel geprueft: bei stiller Maus und quer laufendem
-			// Gegner (Interchange 08.11.: 3,5 Grad/s x Zoom 6 = 21 > 10) galt die stille
-			// Hand als "steuert weg", und der Magnet verlor genau seinen Zug zum Ziel -
-			// die Linie fiel bis 1 Grad (45 cm auf 24 m) hinter den Kopf.
+			// Only when one's OWN mouse is really steering. Previously only the
+			// movement relative to the target was checked: with a still mouse and an enemy running
+			// across (Interchange 08.11.: 3.5 degrees/s x zoom 6 = 21 > 10) the still
+			// hand counted as "steering away", and the magnet lost exactly its pull to the target -
+			// the line fell up to 1 degree (45 cm at 24 m) behind the head.
 			if (dW.magnitude / dt * Mathf.Max(1f, Zoom) < schwelle)
 			{
 				return magnet;
@@ -6798,9 +7023,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Ein Magnetbeitrag (Grad, Bildebene) zu einer Zone: Schritt zum
-		/// Zielpunkt = min(Deckel x dt, Winkel x (1 - e^(-dt/tau))), mal Verlauf
-		/// (1 innen, zum Radiusrand auf 0) und mal dem Nachlassen beim Wegziehen.
+		/// One magnet contribution (degrees, image plane) towards a zone: step to the
+		/// aim point = min(cap x dt, angle x (1 - e^(-dt/tau))), times falloff
+		/// (1 inside, down to 0 at the radius edge) and times the fade when pulling away.
 		/// </summary>
 		private static Vector2 MagnetTeil(Vector2 e, float winkel, float verlauf, float anteil, float max, float dt, Vector2 mausRicht, float mausTempo)
 		{
@@ -6818,15 +7043,15 @@ namespace Zielhilfe
 			return e * schritt;
 		}
 
-		/// <summary>Lage im Moment des Schusses frisch bestimmen (fuer die Aufzeichnung).</summary>
+		/// <summary>Determine the pose fresh at the moment of the shot (for the recording).</summary>
 		public static void SchussLage(Player ich)
 		{
 			LageBestimmen(ich, out _, out _);
 		}
 
 		/// <summary>
-		/// Eine Protokollzeile je Schuss (aus dem Schuss-Abgriff). Rechnet die
-		/// Lage frisch, im Moment des Schusses.
+		/// One log line per shot (from the shot hook). Computes the
+		/// pose fresh, at the moment of the shot.
 		/// </summary>
 		public static string Schusszeile(Player ich, Camera kamera)
 		{
@@ -6883,38 +7108,30 @@ namespace Zielhilfe
 	internal delegate void AchsenUebersetzer(ref float[] axes);
 
 	/// <summary>
-	/// Der Abgriff der Mausbewegung.
+	/// The hook for the mouse movement.
 	///
-	/// Im Spiel nachgesehen (Assembly-CSharp 4.1.6): InputManager sammelt die
-	/// Achsen (EAxis: MoveX, MoveY, TurnX=2, TurnY=3, LookX=4, LookY=5, LeanX)
-	/// und schickt sie durch GamePlayerOwner.TranslateAxes ->
-	/// PlayerOwner.TranslateAxes -> MoveInputTranslator.TranslateAxes, und dort:
+	/// Looked up in the game (Assembly-CSharp 4.1.6): InputManager collects the
+	/// axes (EAxis: MoveX, MoveY, TurnX=2, TurnY=3, LookX=4, LookY=5, LeanX)
+	/// and sends them through GamePlayerOwner.TranslateAxes ->
+	/// PlayerOwner.TranslateAxes -> MoveInputTranslator.TranslateAxes, and there:
 	///   _controller.Rotate(new Vector2(_xDirection * axes[2], _yDirection * axes[3]));
-	/// Player.Rotate -> MovementState.Rotate -> ClampRotation (mal
-	/// GetRotationMultiplier und StateSensitivity) -> MovementContext.Rotation +=.
-	/// Ein Prefix hier sieht also genau die Mausdrehung des Spielers - nicht die
-	/// der Bots (die rufen Player.Rotate aus BotSteering direkt) und nicht das
-	/// Umsehen mit der mittleren Maustaste (axes[4]/[5] -> Player.Look). Bei
-	/// offenem Inventar/Menue setzt UIScreen.TranslateAxes axes = null, die
-	/// Kette endet vorher.
+	/// Player.Rotate -> MovementState.Rotate -> ClampRotation (times
+	/// GetRotationMultiplier and StateSensitivity) -> MovementContext.Rotation +=.
+	/// A prefix here thus sees exactly the player's mouse rotation - not that
+	/// of the bots (they call Player.Rotate from BotSteering directly) and not
+	/// looking around with the middle mouse button (axes[4]/[5] -> Player.Look). With
+	/// inventory/menu open, UIScreen.TranslateAxes sets axes = null, the
+	/// chain ends before.
 	/// </summary>
-	[HarmonyPatch]
-	internal static class MausEingabe
+	internal class MausEingabe : ModulePatch
 	{
-		[HarmonyTargetMethod]
-		internal static MethodBase Ziel()
+		protected override MethodBase GetTargetMethod()
 		{
-			// Ziel ueber einen Methodenzeiger statt als Zeichenkette: aendert ein
-			// Spiel-Update Name oder Signatur, scheitert schon der Bau. Die
-			// Instanz ohne Konstruktor dient nur dazu, den Zeiger bilden zu
-			// koennen; aufgerufen wird nichts.
-			MoveInputTranslator leer = (MoveInputTranslator)FormatterServices.GetUninitializedObject(typeof(MoveInputTranslator));
-			AchsenUebersetzer zeiger = leer.TranslateAxes;
-			return zeiger.Method;
+			return AccessTools.Method(typeof(MoveInputTranslator), nameof(MoveInputTranslator.TranslateAxes));
 		}
 
-		[HarmonyPrefix]
-		internal static void Vorher(MoveInputTranslator __instance, ref float[] axes)
+		[PatchPrefix]
+		internal static void Vorher(MoveInputTranslator __instance, ref Il2CppStructArray<float> axes)
 		{
 			try
 			{
@@ -6936,7 +7153,7 @@ namespace Zielhilfe
 				{
 					return;
 				}
-				if (!Spielzugriff.ImRaid || (object)Spielzugriff.Ich != ich)
+				if (!Spielzugriff.ImRaid || !Spiel.Gleich(Spielzugriff.Ich, ich))
 				{
 					return;
 				}
@@ -6954,9 +7171,9 @@ namespace Zielhilfe
 				int sy = __instance._yDirection;
 				Vector2 d = new Vector2(sx * axes[2], sy * axes[3]);
 				bool geaendert = SoftAim.Korrigieren(ich, ref d);
-				// Rueckstoss-Ausgleich: unabhaengig vom Ziel, NACH der Korrektur
-				// dazugelegt - er ist keine eigene Mausbewegung und wird weder
-				// umgebogen noch gebremst.
+				// Recoil compensation: independent of the target, added AFTER the
+				// correction - it is not an own mouse movement and is neither
+				// bent nor slowed.
 				Vector2 rcs = SoftAim.RcsSchritt(ich);
 				if (rcs != Vector2.zero)
 				{
@@ -6965,8 +7182,8 @@ namespace Zielhilfe
 				}
 				if (geaendert)
 				{
-					// _xDirection/_yDirection sind +1 oder -1 - sie sind ihr
-					// eigener Kehrwert.
+					// _xDirection/_yDirection are +1 or -1 - they are their
+					// own reciprocal.
 					axes[2] = sx * d.x;
 					axes[3] = sy * d.y;
 				}
@@ -6979,42 +7196,40 @@ namespace Zielhilfe
 		}
 	}
 	/// <summary>
-	/// Je Schuss eine Protokollzeile (nur bei "Diagnose ins Protokoll").
-	/// Player.FirearmController.Shot ist die Stelle, an der das Spiel Start und
-	/// Richtung der Kugel festlegt (Player.cs, FirearmController.Shot ->
-	/// AdjustShotVectors -> InitiateShot); der Prefix sieht denselben Stand.
+	/// One log line per shot (only with "Diagnose ins Protokoll").
+	/// Player.FirearmController.Shot is the place where the game sets the bullet's
+	/// start and direction (Player.cs, FirearmController.Shot ->
+	/// AdjustShotVectors -> InitiateShot); the prefix sees the same state.
 	/// </summary>
-	[HarmonyPatch]
-	internal static class SchussAbgriff
+	internal class SchussAbgriff : ModulePatch
 	{
-		[HarmonyTargetMethod]
-		internal static MethodBase Ziel()
+		protected override MethodBase GetTargetMethod()
 		{
-			// Ausdruck statt Zeichenkette: aendert sich Name oder Signatur,
-			// scheitert der Bau. Shot ist nicht virtuell.
-			return SymbolExtensions.GetMethodInfo((Player.FirearmController f) => f.Shot(null, null, 0, false));
+			// Shot is not virtual.
+			return AccessTools.Method(typeof(Player.FirearmController), nameof(Player.FirearmController.Shot),
+				new[] { typeof(Weapon), typeof(Ammo), typeof(int), typeof(bool) });
 		}
 
-		[HarmonyPrefix]
+		[PatchPrefix]
 		internal static void Vorher(Player.FirearmController __instance, Weapon weapon, Ammo ammo)
 		{
 			try
 			{
 				Player ich = Spielzugriff.Ich;
-				if (ich == null || (object)ich.HandsController != __instance)
+				if (ich == null || !Spiel.Gleich(ich.HandsController, __instance))
 				{
 					return;
 				}
-				// Oeffnet das Fenster des Rueckstoss-Ausgleichs (unabhaengig von
-				// der Diagnose).
+				// Opens the window of the recoil compensation (independent of
+				// the diagnostics).
 				SoftAim.EigenerSchuss();
-				// Vor dem Merken: womit hat das Plugin bis eben gerechnet?
+				// Before remembering: what did the plugin compute with until just now?
 				AmmoTemplate benutzt = Spielzugriff.Patrone(ich, out _);
 				AmmoTemplate vorhergesagt = Spielzugriff.Vorhersage(ich);
 				Spielzugriff.Gefeuert(weapon, ammo);
 				KugelAbgriff.Erwartet = true;
-				// Akte fuer den Einschlag (Ziel, Kopf/Rumpf, angewandter Vorhalt) -
-				// nur Diagnose, Einschlag.cs.
+				// File for the impact (target, head/torso, applied lead) -
+				// diagnostics only, Einschlag.cs.
 				int nr = Einschlaege.Schuss(ich);
 				Aufzeichnung.Schuss(ich, weapon, ammo?.Template as AmmoTemplate, benutzt, vorhergesagt, nr);
 				if (!Einstellungen.Diagnose.Value || !Einstellungen.An.Value
@@ -7033,33 +7248,37 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Je Treffer der EIGENEN Kugel auf einen Koerper eine Protokollzeile. Damit
-	/// laesst sich jede SCHUSS-Zeile hinterher einem Treffer zuordnen (Zeit) -
-	/// oder eben keinem. BodyPartCollider.ApplyHit ist die Stelle, an der das
-	/// Spiel den Treffer an den Spieler weitergibt; ArmorPlateCollider
-	/// ueberschreibt sie fuer die Panzerplatten und ruft die Basis nicht auf.
+	/// One log line per hit of one's OWN bullet on a body. With it
+	/// every SCHUSS line can afterwards be matched to a hit (time) -
+	/// or to none. BodyPartCollider.ApplyHit is the place where the
+	/// game passes the hit on to the player; ArmorPlateCollider
+	/// overrides it for the armor plates and does not call the base.
 	/// </summary>
-	[HarmonyPatch]
-	internal static class TrefferAbgriff
+	internal class TrefferAbgriff : ModulePatch
 	{
-		[HarmonyTargetMethods]
-		internal static IEnumerable<MethodBase> Ziele()
+		private readonly MethodBase _ziel;
+
+		public TrefferAbgriff(MethodBase ziel)
 		{
-			// Ueberschriebene Methoden: ein Ausdruck lieferte die Basisklasse
-			// (BallisticCollider), deshalb hier je Klasse per nameof und
-			// Parametertypen, und nur, wenn die Klasse sie selbst deklariert.
-			Type[] parameter = { typeof(DamageInfo), typeof(ShotId) };
-			foreach (Type t in new[] { typeof(BodyPartCollider), typeof(ArmorPlateCollider) })
-			{
-				MethodInfo m = t.GetMethod(nameof(BodyPartCollider.ApplyHit), parameter);
-				if (m != null && m.DeclaringType == t)
-				{
-					yield return m;
-				}
-			}
+			_ziel = ziel;
 		}
 
-		[HarmonyPostfix]
+		protected override MethodBase GetTargetMethod()
+		{
+			return _ziel;
+		}
+
+		/// <summary>ApplyHit of this class - only if it declares it itself.</summary>
+		internal static MethodBase Ziel(Type klasse)
+		{
+			return AccessTools.DeclaredMethod(klasse, nameof(BodyPartCollider.ApplyHit),
+				new[] { typeof(DamageInfo), typeof(ShotId) });
+		}
+
+		[PatchPostfix]
+		// 5.0-CHECK: DamageInfo and ShotId are structs, ApplyHit itself returns
+		// one - whether the hook passes that through cleanly under IL2CPP only
+		// a raid will show (hits on the player and on bots, without a crash).
 		internal static void Nachher(BodyPartCollider __instance, DamageInfo damageInfo)
 		{
 			try
@@ -7070,15 +7289,15 @@ namespace Zielhilfe
 					return;
 				}
 				Player opfer = __instance.playerBridge?.iPlayer as Player;
-				object schuetze = damageInfo.Player?.iPlayer;
-				if ((object)opfer == ich)
+				Player schuetze = damageInfo.Player?.iPlayer as Player;
+				if (Spiel.Gleich(opfer, ich))
 				{
-					// AFK-Wache: wer mich trifft, wird zum Angreifer.
-					AfkWache.Getroffen(schuetze as Player);
-					Aufzeichnung.GetroffenWorden(ich, __instance, schuetze as Player);
+					// AFK watch: whoever hits me becomes the attacker.
+					AfkWache.Getroffen(schuetze);
+					Aufzeichnung.GetroffenWorden(ich, __instance, schuetze);
 					return;
 				}
-				if (damageInfo.Player == null || schuetze != (object)ich)
+				if (damageInfo.Player == null || schuetze != ich)
 				{
 					return;
 				}
@@ -7099,32 +7318,30 @@ namespace Zielhilfe
 		}
 	}
 	/// <summary>
-	/// Einschlaege der EIGENEN Kugeln in der Umgebung (Wand, Boden, Deckung).
-	/// Beleg EFT.Ballistics.Shot.HandleCollision: setzt bei jedem Einschlag
-	/// HittedBallisticCollider und den Treffpunkt und ruft am Ende
-	/// CreateFragments(), das ueber den Ausgang entscheidet: BulletState StopHit =
-	/// gestoppt, RicochetHit = abgeprallt, FragmentationHit/DeviationHit oder
-	/// weiter Flying = durchschlagen. Ein Postfix sieht also Kollider, Ort und
-	/// Ausgang. Laeuft nur bei Einschlaegen (nicht je Flugschritt); eigene Kugeln
-	/// ueber Shot.PlayerProfileID; nur der ERSTE Einschlag je Schuss (FireIndex,
-	/// Hauptkugel ohne Parent). Koerpertreffer stehen schon als TREFFER da.
+	/// Impacts of one's OWN bullets in the environment (wall, floor, cover).
+	/// Evidence EFT.Ballistics.Shot.HandleCollision: on every impact it sets
+	/// HittedBallisticCollider and the hit point and at the end calls
+	/// CreateFragments(), which decides the outcome: BulletState StopHit =
+	/// stopped, RicochetHit = ricocheted, FragmentationHit/DeviationHit or
+	/// still Flying = penetrated. A postfix thus sees collider, place and
+	/// outcome. Runs only on impacts (not per flight step); own bullets
+	/// via Shot.PlayerRaidId; only the FIRST impact per shot (FireIndex,
+	/// main bullet without Parent). Body hits are already there as TREFFER.
 	/// </summary>
-	[HarmonyPatch]
-	internal static class EinschlagAbgriff
+	internal class EinschlagAbgriff : ModulePatch
 	{
+		protected override MethodBase GetTargetMethod()
+		{
+			return AccessTools.Method(typeof(EFT.Ballistics.Shot), nameof(EFT.Ballistics.Shot.HandleCollision));
+		}
+
 		private static readonly HashSet<int> _gesehen = new HashSet<int>();
 
-		private static string _ichId = "";
+		private static int _ichId;
 
 		private static Player _ichFuer;
 
-		[HarmonyTargetMethod]
-		internal static MethodBase Ziel()
-		{
-			return SymbolExtensions.GetMethodInfo((EFT.Ballistics.Shot s) => s.HandleCollision(0f, Vector3.zero, Vector3.zero));
-		}
-
-		[HarmonyPostfix]
+		[PatchPostfix]
 		internal static void Nachher(EFT.Ballistics.Shot __instance)
 		{
 			try
@@ -7138,18 +7355,20 @@ namespace Zielhilfe
 				{
 					return;
 				}
-				if ((object)_ichFuer != ich)
+				if (!Spiel.Gleich(_ichFuer, ich))
 				{
 					_ichFuer = ich;
-					_ichId = ich.Profile?.ProfileId ?? "";
+					_ichId = ich.RaidId;
 					_gesehen.Clear();
 				}
-				if (_ichId.Length == 0 || __instance.PlayerProfileID != _ichId)
+				// 5.0-CHECK: the bullet now only knows the shooter's raid number
+				// (formerly PlayerProfileID). Equated with Player.RaidId by name.
+				if (__instance.PlayerRaidId != _ichId)
 				{
 					return;
 				}
-				// Jeder Einschlag der eigenen Kugel, auch Koerper und Splitter
-				// (Einschlag.cs, EINSCHLAG-Zeile und "ergebnis" je Schuss).
+				// Every impact of one's own bullet, including bodies and fragments
+				// (Einschlag.cs, EINSCHLAG line and "ergebnis" per shot).
 				Einschlaege.Kollision(__instance);
 				if (__instance.Parent != null)
 				{
@@ -7185,8 +7404,8 @@ namespace Zielhilfe
 				float entfernung = Vector3.Distance(ich.Position, punkt);
 				Player ziel = SoftAim.AktuellesZiel;
 				float vorZiel = (ziel != null) ? Vector3.Distance(punkt, Zielpunkt.Koerper(ziel)) : -1f;
-				// Die EINSCHLAG-Zeile im Protokoll schreibt seit 03.11. Einschlag.cs,
-				// je Schuss eine (mit Schussnummer, auch Koerper und Fehlschuss).
+				// Since 03.11. Einschlag.cs writes the EINSCHLAG line in the log,
+				// one per shot (with shot number, including bodies and misses).
 				if (aufz)
 				{
 					Aufzeichnung.Einschlag(name, material, durch, abgeprallt, punkt, entfernung, vorZiel);
@@ -7199,24 +7418,22 @@ namespace Zielhilfe
 		}
 	}
 	/// <summary>
-	/// Ende einer Kugel: BallisticsCalculator.UpdateShots gibt fertige Kugeln
-	/// (IsShotAndParentFinished, alle Splitter fertig) ueber Shot.Release an
-	/// Shot.ReturnShotToPool zurueck; dort loescht PrepareToPool danach
-	/// PlayerProfileID, PositionHistory und Fragments. Der Prefix sieht die
-	/// Hauptkugel also ein letztes Mal vollstaendig - auch eine, die nie etwas
-	/// getroffen hat. Laeuft fuer alle Kugeln aller Spieler, darum sofortiger
-	/// Ausstieg, wenn keine eigene Akte offen ist.
+	/// End of a bullet: BallisticsCalculator.UpdateShots returns finished bullets
+	/// (IsShotAndParentFinished, all fragments done) via Shot.Release to
+	/// Shot.ReturnShotToPool; there PrepareToPool afterwards clears
+	/// PlayerProfileID, PositionHistory and Fragments. The prefix thus sees the
+	/// main bullet complete one last time - even one that never
+	/// hit anything. Runs for all bullets of all players, hence immediate
+	/// exit if no own file is open.
 	/// </summary>
-	[HarmonyPatch]
-	internal static class KugelEndeAbgriff
+	internal class KugelEndeAbgriff : ModulePatch
 	{
-		[HarmonyTargetMethod]
-		internal static MethodBase Ziel()
+		protected override MethodBase GetTargetMethod()
 		{
-			return SymbolExtensions.GetMethodInfo(() => EFT.Ballistics.Shot.ReturnShotToPool(null));
+			return AccessTools.Method(typeof(EFT.Ballistics.Shot), nameof(EFT.Ballistics.Shot.ReturnShotToPool));
 		}
 
-		[HarmonyPrefix]
+		[PatchPrefix]
 		internal static void Vorher(EFT.Ballistics.Shot shot)
 		{
 			try
@@ -7231,38 +7448,29 @@ namespace Zielhilfe
 	}
 
 	/// <summary>
-	/// Echte Startrichtung der Kugel MIT Streuung. Beleg Player.FirearmController
-	/// .Shot: nach AdjustShotVectors wird Richtung x 100 + Streuung x
-	/// Zufallspunkt gebildet und als shotDirection an InitiateShot uebergeben.
-	/// ClientFirearmController ueberschreibt InitiateShot; beide werden
-	/// abgegriffen, gezaehlt wird nur der erste Aufruf je Schuss.
+	/// Real start direction of the bullet WITH spread. Evidence Player.FirearmController
+	/// .Shot: after AdjustShotVectors, direction x 100 + spread x
+	/// random point is formed and passed as shotDirection to InitiateShot.
+	/// 5.0: InitiateShot is no longer virtual and ClientFirearmController
+	/// no longer overrides it - one target is enough.
+	/// Only the first call per shot is counted.
 	/// </summary>
-	[HarmonyPatch]
-	internal static class KugelAbgriff
+	internal class KugelAbgriff : ModulePatch
 	{
 		internal static bool Erwartet;
 
-		[HarmonyTargetMethods]
-		internal static IEnumerable<MethodBase> Ziele()
+		protected override MethodBase GetTargetMethod()
 		{
-			Type[] parameter = { typeof(IWeapon), typeof(Ammo), typeof(Vector3), typeof(Vector3), typeof(Vector3), typeof(int), typeof(float) };
-			foreach (Type t in new[] { typeof(Player.FirearmController), typeof(ClientFirearmController) })
-			{
-				MethodInfo m = t.GetMethod(nameof(Player.FirearmController.InitiateShot), parameter);
-				if (m != null && m.DeclaringType == t)
-				{
-					yield return m;
-				}
-			}
+			return AccessTools.Method(typeof(Player.FirearmController), nameof(Player.FirearmController.InitiateShot));
 		}
 
-		[HarmonyPrefix]
+		[PatchPrefix]
 		internal static void Vorher(Player.FirearmController __instance, Ammo ammo, Vector3 shotPosition, Vector3 shotDirection)
 		{
 			try
 			{
-				// AFK-Wache: fremde Kugeln, die knapp an mir vorbeigehen
-				// (Beinahetreffer), machen den Schuetzen ebenfalls zum Angreifer.
+				// AFK watch: other players' bullets passing close by me
+				// (near misses) likewise make the shooter the attacker.
 				if (AfkWache.Aktiv)
 				{
 					AfkWache.FremdeKugel(__instance, shotPosition, shotDirection);
@@ -7272,7 +7480,7 @@ namespace Zielhilfe
 					return;
 				}
 				Player ich = Spielzugriff.Ich;
-				if (ich == null || (object)ich.HandsController != __instance)
+				if (ich == null || !Spiel.Gleich(ich.HandsController, __instance))
 				{
 					return;
 				}
@@ -7284,6 +7492,34 @@ namespace Zielhilfe
 			{
 				SoftAim.FehlerMelden(ex);
 			}
+		}
+	}
+
+	/// <summary>5.0: carries Update/LateUpdate/OnDestroy for the plugin.</summary>
+	internal sealed class ZielhilfeHost : MonoBehaviour
+	{
+		internal static MainPlugin Plugin;
+
+		public ZielhilfeHost(IntPtr pointer) : base(pointer) { }
+
+		private void Update() => Plugin?.Update();
+
+		private void LateUpdate() => Plugin?.LateUpdate();
+
+		private void OnDestroy() => Plugin?.OnDestroy();
+	}
+
+	/// <summary>Are these the same game object? 5.0: the wrappers around an object
+	/// can change, a reference comparison is no good - the pointer counts.</summary>
+	internal static class Spiel
+	{
+		internal static bool Gleich(object a, object b)
+		{
+			if (a is Il2CppObjectBase x && b is Il2CppObjectBase y)
+			{
+				return x.Pointer == y.Pointer;
+			}
+			return ReferenceEquals(a, b);
 		}
 	}
 }

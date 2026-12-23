@@ -1,45 +1,46 @@
 // ---------------------------------------------------------------
-//  Einschlag je eigenem Schuss (Diagnose, keine Wirkung auf die Hilfe).
+//  Impact per own shot (diagnostics, no effect on the assist).
 //
-//  Frage aus dem Raid Customs 03.11.: 150-300 m, 27 Schuesse, 8 Treffer,
-//  obwohl die Schusslinie bei jedem Schuss <= 8 cm am Zielpunkt lag. Zu tief
-//  (Fallausgleich)? Seitlich (Ausweichen, Vorhalt in die falsche Richtung)?
-//  Kopf bewegt (Haltung)? Oder ein Hindernis (Bewuchs) auf der Linie?
+//  Question from the raid Customs 03.11.: 150-300 m, 27 shots, 8 hits,
+//  although the line of fire was <= 8 cm from the aim point on every shot. Too low
+//  (drop compensation)? To the side (dodging, lead in the wrong direction)?
+//  Head moved (posture)? Or an obstacle (vegetation) on the line?
 //
-//  Belege im Spielcode (Assembly-CSharp 4.1.6):
+//  Evidence in the game code (Assembly-CSharp 4.1.6):
 //  - Player.FirearmController.Shot -> AdjustShotVectors -> InitiateShot ->
-//    BallisticsCalculator.Shoot (CreateShot mit _fireIndex++) -> Shot.
-//    Shot.MasterOrigin = shotPosition aus InitiateShot (Shot.method_1), bei
-//    Splittern die des Elternteils; FireIndex wird an Splitter vererbt.
+//    BallisticsCalculator.Shoot (CreateShot with _fireIndex++) -> Shot.
+//    Shot.MasterOrigin = shotPosition from InitiateShot (Shot.method_1), for
+//    fragments that of the parent; FireIndex is inherited by fragments.
 //  - BallisticsCalculator.UpdateShots -> Shot.Tick -> Update -> CheckCollision
-//    -> HandleCollision: setzt HitPoint/HitCollider/HittedBallisticCollider,
-//    zieht von TimeSinceShot den Rest des Schritts ab (= Flugzeit genau bis
-//    zum Treffpunkt) und entscheidet in CreateFragments ueber den Ausgang
+//    -> HandleCollision: sets HitPoint/HitCollider/HittedBallisticCollider,
+//    subtracts the rest of the step from TimeSinceShot (= flight time exactly up to
+//    the hit point) and decides in CreateFragments on the outcome
 //    (BulletState StopHit/RicochetHit/DeviationHit/FragmentationHit).
-//    Gilt fuer JEDE Oberflaeche, auch Koerper (BodyPartCollider) - der
-//    Schaden kommt erst danach ueber _shotDelegate -> ApplyHit.
-//  - DeviationHit (Durchschuss): der Splitter fliegt mit
-//    GetDeviatedTrajectory weiter, d. h. Richtung + Zufall *
-//    HittedBallisticCollider.TrajectoryDeviation - Bewuchs/Zaun KANN die
-//    Kugel also ablenken.
-//  - Ende: RemovePredicate (IsShotAndParentFinished) -> _shotsToRelease ->
-//    Shot.Release -> Shot.ReturnShotToPool -> PrepareToPool (loescht
-//    PlayerProfileID, PositionHistory, Fragments). Ein Prefix auf
-//    ReturnShotToPool sieht die Hauptkugel also ein letztes Mal vollstaendig -
-//    auch die, die nie etwas getroffen hat (IsFlyingOutOfTime: TimeSinceShot >
+//    Applies to EVERY surface, including bodies (BodyPartCollider) - the
+//    damage only comes afterwards via _shotDelegate -> ApplyHit.
+//  - DeviationHit (penetration): the fragment flies on with
+//    GetDeviatedTrajectory, i.e. direction + random *
+//    HittedBallisticCollider.TrajectoryDeviation - vegetation/fence CAN therefore
+//    deflect the bullet.
+//  - End: RemovePredicate (IsShotAndParentFinished) -> _shotsToRelease ->
+//    Shot.Release -> Shot.ReturnShotToPool -> PrepareToPool (clears
+//    PlayerProfileID, PositionHistory, Fragments). A prefix on
+//    ReturnShotToPool therefore sees the main bullet complete one last time -
+//    also those that never hit anything (IsFlyingOutOfTime: TimeSinceShot >
 //    AmmoLifeTime, M995: 5 s).
-//  - AppEnvironment.Config.UseSpiritPlayer setzt BaseLocalGame offline auf
-//    false: Spirit-Kollider spielen im Offline-Raid keine Rolle.
+//  - AppEnvironment.Config.UseSpiritPlayer is set to
+//    false: Spirit colliders play no role in an offline raid.
 //
-//  Je Schuss ein Akten-Platz (16 feste Plaetze, keine Speicheranforderung je
-//  Bild). Je Bild laeuft nur Tick() fuer offene Akten: ein Kollider-Lesen des
-//  Ziels bis die Kugel die Zieltiefe erreicht hat (~0,2-0,4 s je Schuss).
+//  One file slot per shot (16 fixed slots, no memory allocation per
+//  frame). Per frame only Tick() runs for open files: one collider read of the
+//  target until the bullet has reached the target depth (~0.2-0.4 s per shot).
 // ---------------------------------------------------------------
 using System;
 using System.Collections.Generic;
 using System.Text;
 using EFT;
 using EFT.Ballistics;
+using SPTushonka.Reflection.Il2Cpp;
 using UnityEngine;
 
 namespace Zielhilfe
@@ -50,7 +51,7 @@ namespace Zielhilfe
 
 		private const int MaxFolge = 4;
 
-		/// <summary>Abschluss ohne Freigabe nach so vielen s (AmmoLifeTime M995 = 5 s).</summary>
+		/// <summary>Closed without release after this many s (AmmoLifeTime M995 = 5 s).</summary>
 		private const float Hoechstdauer = 8f;
 
 		private sealed class Akte
@@ -79,12 +80,12 @@ namespace Zielhilfe
 			public Vector3 Vorhalt, TempoGl, TempoRoh, VorhaltBasis;
 			public float VorhaltFlugzeit, FallM;
 
-			// Kopf in dem Bild, in dem die Kugel die Zieltiefe erreicht (geschaetzt).
+			// Head in the frame in which the bullet reaches the target depth (estimated).
 			public bool HatKopfD;
 			public Vector3 KopfD, RumpfD;
 			public float TKopfD, BesterAbstandD;
 
-			// Ziel im Moment des ERSTEN Einschlags.
+			// Target at the moment of the FIRST impact.
 			public bool HatKopfE, HatRumpfE;
 			public Vector3 KopfE, KopfEPhys, RumpfE, PosE, TempoE;
 			public float PoseE;
@@ -111,7 +112,7 @@ namespace Zielhilfe
 
 		private static int _nr;
 
-		private static string _ichId = "";
+		private static int _ichId;
 
 		private static Player _ichFuer;
 
@@ -126,12 +127,13 @@ namespace Zielhilfe
 			{
 				return false;
 			}
-			if ((object)_ichFuer != ich)
+			if (!Spiel.Gleich(_ichFuer, ich))
 			{
 				_ichFuer = ich;
-				_ichId = ich.Profile?.ProfileId ?? "";
+				_ichId = ich.RaidId;
 			}
-			return _ichId.Length > 0 && string.Equals(s.PlayerProfileID, _ichId);
+			// 5.0-CHECK: Shot.PlayerRaidId replaces PlayerProfileID (see EinschlagAbgriff).
+			return s.PlayerRaidId == _ichId;
 		}
 
 		internal static void RaidVorbei()
@@ -151,12 +153,12 @@ namespace Zielhilfe
 			_offen = 0;
 			_nr = 0;
 			_ichFuer = null;
-			_ichId = "";
+			_ichId = 0;
 		}
 
-		// --- Schuss ---------------------------------------------------------
+		// --- Shot ---------------------------------------------------------
 
-		/// <summary>Aus dem Schuss-Abgriff (Prefix auf FirearmController.Shot). Liefert die Schussnummer.</summary>
+		/// <summary>From the shot tap (prefix on FirearmController.Shot). Returns the shot number.</summary>
 		internal static int Schuss(Player ich)
 		{
 			if (!An || ich == null)
@@ -185,8 +187,8 @@ namespace Zielhilfe
 			a.HatKopfE = false;
 			a.HatRumpfE = false;
 
-			// Ziel: das der Hilfe (gleiche Bedingung wie die Aufzeichnung), sonst
-			// der Spieler, der der Schusslinie am naechsten ist.
+			// Target: that of the assist (same condition as the recording), otherwise
+			// the player closest to the line of fire.
 			Player ziel = (SoftAim.TeilBild >= Time.frameCount - 1 && SoftAim.HatZiel) ? SoftAim.AktuellesZiel : null;
 			a.ZielQuelle = "hilfe";
 			if (ziel == null)
@@ -220,7 +222,7 @@ namespace Zielhilfe
 				{
 					a.FlugzeitZiel = a.EntfS / 850f;
 				}
-				if ((object)Zielpunkt.VorhaltZiel == ziel && Zielpunkt.VorhaltBild >= Time.frameCount - 1)
+				if (Spiel.Gleich(Zielpunkt.VorhaltZiel, ziel) && Zielpunkt.VorhaltBild >= Time.frameCount - 1)
 				{
 					a.HatVorhalt = true;
 					a.Vorhalt = Zielpunkt.VorhaltVektor;
@@ -234,7 +236,7 @@ namespace Zielhilfe
 			return a.Nr;
 		}
 
-		/// <summary>Text fuer die SCHUSS-Zeile und das schuss-Ereignis: angewandter Vorhalt.</summary>
+		/// <summary>Text for the SCHUSS line and the schuss event: applied lead.</summary>
 		internal static string VorhaltText(int nr)
 		{
 			Akte a = Finden(nr);
@@ -256,7 +258,7 @@ namespace Zielhilfe
 				+ FormattableString.Invariant($" | drop compensation {a.FallM * 100f:0.0} cm");
 		}
 
-		/// <summary>Felder fuer das schuss-Ereignis der Aufzeichnung.</summary>
+		/// <summary>Fields for the schuss event of the recording.</summary>
 		internal static void SchussFelder(StringBuilder s, int nr)
 		{
 			s.Append(",\"nr\":").Append(nr);
@@ -292,7 +294,7 @@ namespace Zielhilfe
 			s.Append('}');
 		}
 
-		/// <summary>Aus dem Kugel-Abgriff (InitiateShot): echter Start und Richtung MIT Streuung.</summary>
+		/// <summary>From the bullet tap (InitiateShot): real start and direction WITH spread.</summary>
 		internal static void Kugel(Vector3 start, Vector3 richtung)
 		{
 			if (_offen == 0)
@@ -309,15 +311,15 @@ namespace Zielhilfe
 			a.KugelDir = richtung.normalized;
 		}
 
-		// --- Kugel unterwegs ------------------------------------------------
+		// --- Bullet in flight ------------------------------------------------
 
 		/// <summary>
-		/// Platz fuer den n-ten Einschlag der Kette (ab 1.4.4). Die ersten MaxFolge
-		/// kommen der Reihe nach; danach nur noch der ERSTE Koerpertreffer, und zwar
-		/// auf den letzten Platz. Raid 08.11. Schuss 30: Barrikade, Splitter,
-		/// Maschendraht, Maschendraht, DANN die Brustplatte des Ziels - der Treffer
-		/// war der 5. Einschlag, fiel weg, und Protokoll und Aufzeichnung meldeten
-		/// "miss". -1 = nicht speichern.
+		/// Slot for the n-th impact of the chain (since 1.4.4). The first MaxFolge
+		/// come in order; after that only the FIRST body hit, and it goes
+		/// into the last slot. Raid 08.11. shot 30: barricade, fragment,
+		/// chain link fence, chain link fence, THEN the target's chest plate - the hit
+		/// was the 5th impact, got dropped, and log and recording reported
+		/// "miss". -1 = do not store.
 		/// </summary>
 		internal static int Platz(int n, bool koerper, string[] gespeicherteKoerper)
 		{
@@ -339,7 +341,7 @@ namespace Zielhilfe
 			return MaxFolge - 1;
 		}
 
-		/// <summary>Aus dem Postfix auf Shot.HandleCollision: jeder Einschlag, auch Splitter und Koerper.</summary>
+		/// <summary>From the postfix on Shot.HandleCollision: every impact, including fragments and bodies.</summary>
 		internal static void Kollision(EFT.Ballistics.Shot s)
 		{
 			if (_offen == 0 || s == null || !IstIch(s))
@@ -363,13 +365,13 @@ namespace Zielhilfe
 			a.Punkt[i] = s.HitPoint;
 			a.Kol[i] = (kol != null) ? kol.name : "?";
 			a.Mat[i] = (bc != null) ? bc.TypeOfMaterial.ToString() : "?";
-			// Ebene des Kolliders: die Kugel trifft auf Water, Terrain,
+			// Layer of the collider: the bullet hits Water, Terrain,
 			// HighPolyCollider, TransparentCollider, Deadbody, HitCollider
-			// (BallisticsCalculatorConstants.HitMask) - die Sichtpruefung der Hilfe
-			// (Durchschuss.Ebenenmaske) kennt TransparentCollider und Water nicht.
+			// (BallisticsCalculatorConstants.HitMask) - the sight check of the assist
+			// (Durchschuss.Ebenenmaske) does not know TransparentCollider and Water.
 			a.Ebene[i] = (kol != null) ? LayerMask.LayerToName(kol.gameObject.layer) : "?";
-			// Ablenkung beim Durchschuss: Shot.GetDeviatedTrajectory, Zufall *
-			// TrajectoryDeviation mit Chance TrajectoryDeviationChance.
+			// Deflection on penetration: Shot.GetDeviatedTrajectory, random *
+			// TrajectoryDeviation with chance TrajectoryDeviationChance.
 			a.Abl[i] = (bc != null) ? bc.TrajectoryDeviation : 0f;
 			a.AblChance[i] = (bc != null) ? bc.TrajectoryDeviationChance : 0f;
 			a.Zustand[i] = s.BulletState.ToString();
@@ -401,7 +403,7 @@ namespace Zielhilfe
 			}
 		}
 
-		/// <summary>Aus dem Prefix auf Shot.ReturnShotToPool: Hauptkugel fertig (alle Splitter auch).</summary>
+		/// <summary>From the prefix on Shot.ReturnShotToPool: main bullet done (all fragments too).</summary>
 		internal static void Freigabe(EFT.Ballistics.Shot s)
 		{
 			if (_offen == 0 || s == null || s.Parent != null || !IstIch(s))
@@ -425,7 +427,7 @@ namespace Zielhilfe
 			Abschliessen(a, grund, hatD, durchgang, s.CurrentPosition);
 		}
 
-		/// <summary>Je Bild (LateUpdate): Kopf zur geschaetzten Durchgangszeit lesen, alte Akten schliessen.</summary>
+		/// <summary>Per frame (LateUpdate): read the head at the estimated pass time, close old files.</summary>
 		internal static void Tick()
 		{
 			if (_offen == 0)
@@ -468,7 +470,7 @@ namespace Zielhilfe
 			}
 		}
 
-		// --- Abschluss ------------------------------------------------------
+		// --- Completion ------------------------------------------------------
 
 		private static readonly StringBuilder _sb = new StringBuilder(2048);
 
@@ -501,7 +503,7 @@ namespace Zielhilfe
 			bool hatEinschlag = a.Anzahl > 0;
 			Vector3 p0 = hatEinschlag ? a.Punkt[0] : (hatD ? durchgang : letzterOrt);
 
-			// Bezugspunkt in Zieltiefe und der Kopf in diesem Moment.
+			// Reference point at target depth and the head at that moment.
 			bool hatZiel = a.Ziel != null && a.HatKopfS;
 			string bezug = "";
 			Vector3 pz = p0;
@@ -512,8 +514,8 @@ namespace Zielhilfe
 			Vector2 ab = Vector2.zero, bb = Vector2.zero, cb = Vector2.zero, lin = Vector2.zero, streu = Vector2.zero;
 			string zone = "";
 			bool zielGetroffen = false;
-			// Erster Koerpertreffer der Kette (auch nach Durchschuss eines
-			// Hindernisses durch den Splitter).
+			// First body hit of the chain (also after the fragment
+			// penetrated an obstacle).
 			int kt = -1;
 			for (int i = 0; i < Mathf.Min(a.Anzahl, MaxFolge); i++)
 			{
@@ -534,7 +536,7 @@ namespace Zielhilfe
 				float tiefe0 = Vector3.Dot(p0 - fp, achse);
 				if (kt >= 0)
 				{
-					// Koerpertreffer: genau dort, Kopf im Moment des (ersten) Einschlags.
+					// Body hit: exactly there, head at the moment of the (first) impact.
 					bezug = (kt == 0) ? "koerper" : "koerper-nach-hindernis";
 					pz = a.Punkt[kt];
 					if (a.HatKopfE)
@@ -545,8 +547,8 @@ namespace Zielhilfe
 				}
 				else if (hatD)
 				{
-					// Kugel (oder ihr Splitter nach einem Hindernis) flog durch die
-					// Zieltiefe: Durchgangspunkt gegen den Kopf zur Durchgangszeit.
+					// The bullet (or its fragment after an obstacle) flew through the
+					// target depth: pass point against the head at the pass time.
 					bezug = (hatEinschlag && tiefe0 < a.EntfS - 0.3f) ? "durchgang-nach-hindernis" : "durchgang";
 					pz = durchgang;
 					if (a.HatKopfD)
@@ -557,7 +559,7 @@ namespace Zielhilfe
 				}
 				else if (hatEinschlag && tiefe0 <= a.EntfS + 1.5f)
 				{
-					// Einschlag vor, im oder knapp hinter dem Ziel: Kopf beim Einschlag.
+					// Impact before, in or just behind the target: head at impact.
 					bezug = "einschlag";
 					pz = p0;
 					if (a.HatKopfE)
@@ -643,7 +645,7 @@ namespace Zielhilfe
 				int n = Mathf.Min(a.Anzahl, MaxFolge);
 				for (int i = 1; i < n; i++)
 				{
-					_sb.Append(FormattableString.Invariant($" | follow-up {i}: {a.Kol[i]} [{a.Mat[i]}, {a.Zustand[i]}, Ebene {a.Ebene[i]}]"));
+					_sb.Append(FormattableString.Invariant($" | follow-up {i}: {a.Kol[i]} [{a.Mat[i]}, {a.Zustand[i]}, layer {a.Ebene[i]}]"));
 					if (a.Koerper[i].Length > 0)
 					{
 						_sb.Append(" body ").Append(a.Koerper[i]).Append(a.Opfer[i] == a.ZielId ? " on target" : " on other");
@@ -835,7 +837,7 @@ namespace Zielhilfe
 			}
 		}
 
-		// --- Hilfen ---------------------------------------------------------
+		// --- Helpers ---------------------------------------------------------
 
 		private static Akte FreierPlatz()
 		{
@@ -852,7 +854,7 @@ namespace Zielhilfe
 					aelteste = a;
 				}
 			}
-			// Alle 16 offen (Dauerfeuer in die Ferne): die aelteste abschliessen.
+			// All 16 open (sustained fire into the distance): close the oldest one.
 			Abschliessen(aelteste, "verdraengt", false, Vector3.zero, Vector3.zero);
 			return aelteste;
 		}
@@ -871,8 +873,8 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Akte zur Kugel: ueber den FireIndex, sonst (erste Begegnung) ueber den
-		/// Startpunkt - MasterOrigin ist genau das shotPosition aus InitiateShot.
+		/// File for the bullet: by FireIndex, otherwise (first encounter) by the
+		/// start point - MasterOrigin is exactly the shotPosition from InitiateShot.
 		/// </summary>
 		private static Akte Zuordnen(EFT.Ballistics.Shot s)
 		{
@@ -910,11 +912,11 @@ namespace Zielhilfe
 			return beste;
 		}
 
-		/// <summary>Kopfmitte = Mitte der HeadCommon-Box (Transform) und dieselbe aus Collider.bounds (Physik-Stand).</summary>
+		/// <summary>Head center = center of the HeadCommon box (Transform) and the same from Collider.bounds (physics state).</summary>
 		private static bool Kopf(Player p, out Vector3 mitte, out Vector3 phys)
 		{
 			mitte = phys = Vector3.zero;
-			Dictionary<EBodyPartColliderType, BodyPartCollider> karte = p?.PlayerBones?.BodyPartCollidersDictionary;
+			Il2CppSystem.Collections.Generic.Dictionary<EBodyPartColliderType, BodyPartCollider> karte = p?.PlayerBones?.BodyPartCollidersDictionary;
 			if (karte == null || !karte.TryGetValue(EBodyPartColliderType.HeadCommon, out var box) || box == null || box.Collider == null)
 			{
 				return false;
@@ -927,7 +929,7 @@ namespace Zielhilfe
 			return true;
 		}
 
-		/// <summary>Rumpfmitte = Mitte der Huelle aller Rumpf-Kollider (wie unruhe in der Aufzeichnung).</summary>
+		/// <summary>Torso center = center of the hull of all torso colliders (like unruhe in the recording).</summary>
 		private static bool Rumpf(Player p, out Vector3 mitte)
 		{
 			mitte = Vector3.zero;
@@ -939,10 +941,10 @@ namespace Zielhilfe
 			return true;
 		}
 
-		/// <summary>Spieler, der der Schusslinie am naechsten ist (hoechstens 2,5 m daneben).</summary>
+		/// <summary>Player closest to the line of fire (at most 2.5 m off).</summary>
 		private static Player AmStrahl(Player ich, Vector3 fp, Vector3 sd)
 		{
-			List<Player> liste = Spielzugriff.Welt?.AllAlivePlayersList;
+			Il2CppSystem.Collections.Generic.List<Player> liste = Spielzugriff.Welt?.AllAlivePlayersList;
 			if (liste == null)
 			{
 				return null;
@@ -952,7 +954,7 @@ namespace Zielhilfe
 			for (int i = 0; i < liste.Count; i++)
 			{
 				Player p = liste[i];
-				if (p == null || (object)p == ich)
+				if (p == null || Spiel.Gleich(p, ich))
 				{
 					continue;
 				}
@@ -973,9 +975,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Wo die Kugel die Zieltiefe (Abstand entlang der Achse) durchflog: aus
-		/// PositionHistory der Hauptkugel und ihrer Splitter (Punkt je Flugschritt,
-		/// beim Einschlag durch den Treffpunkt ersetzt), linear zwischen zwei Schritten.
+		/// Where the bullet passed through the target depth (distance along the axis): from
+		/// PositionHistory of the main bullet and its fragments (one point per flight step,
+		/// replaced by the hit point on impact), linear between two steps.
 		/// </summary>
 		private static bool Durchgang(EFT.Ballistics.Shot wurzel, Vector3 fp, Vector3 achse, float tiefe, out Vector3 punkt)
 		{
@@ -984,7 +986,7 @@ namespace Zielhilfe
 			int schutz = 0;
 			while (s != null && schutz++ < 8)
 			{
-				List<Vector3> h = s.PositionHistory;
+				List<Vector3> h = s.PositionHistory.ToManagedList();
 				for (int i = 1; i < h.Count; i++)
 				{
 					float a0 = Vector3.Dot(h[i - 1] - fp, achse);
@@ -1001,9 +1003,9 @@ namespace Zielhilfe
 		}
 
 		/// <summary>
-		/// Abweichung von p gegenueber bezug in der Bildebene des Schuetzen (cm),
-		/// x = rechts, y = hoch, auf die Tiefe des Bezugs umgerechnet (Winkel x
-		/// Entfernung) - ein Einschlag 10 m davor zaehlt so, wie er im Glas laege.
+		/// Deviation of p relative to bezug in the shooter's image plane (cm),
+		/// x = right, y = up, converted to the depth of the reference (angle x
+		/// distance) - this way an impact 10 m short counts as it would appear in the scope.
 		/// </summary>
 		internal static Vector2 Abw(Vector3 fp, Vector3 bezug, Vector3 p)
 		{
@@ -1021,7 +1023,7 @@ namespace Zielhilfe
 			return new Vector2(Vector3.Dot(v, rechts) * k * 100f, Vector3.Dot(v, hoch) * k * 100f);
 		}
 
-		/// <summary>Ein Weltvektor (m) in der Bildebene um die Linie fp->bezug, in cm (x rechts, y hoch).</summary>
+		/// <summary>A world vector (m) in the image plane around the line fp->bezug, in cm (x right, y up).</summary>
 		internal static Vector2 Bildebene(Vector3 fp, Vector3 bezug, Vector3 w)
 		{
 			Vector3 achse = bezug - fp;
@@ -1035,7 +1037,7 @@ namespace Zielhilfe
 
 		private static void Achsen(Vector3 achse, out Vector3 rechts, out Vector3 hoch)
 		{
-			// Unity ist linkshaendig: Cross(oben, vorn) zeigt nach rechts.
+			// Unity is left-handed: Cross(up, forward) points to the right.
 			rechts = Vector3.Cross(Vector3.up, achse);
 			if (rechts.sqrMagnitude < 1E-06f)
 			{
@@ -1069,7 +1071,7 @@ namespace Zielhilfe
 			{
 				return "Arme";
 			}
-			// Platten ohne Kollidertyp (None) sitzen am Rumpf.
+			// Plates without a collider type (None) sit on the torso.
 			return "Rumpf";
 		}
 
@@ -1085,7 +1087,7 @@ namespace Zielhilfe
 			return false;
 		}
 
-		/// <summary>Weiche/durchschiessbare Materialien (Bewuchs, Zaun, Stoff, Pappe, Glas).</summary>
+		/// <summary>Soft/penetrable materials (vegetation, fence, cloth, cardboard, glass).</summary>
 		private static bool Durchlaessig(string mat)
 		{
 			switch (mat)

@@ -1,29 +1,29 @@
 // ---------------------------------------------------------------
-//  Gegner-ESP (ab 1.2.0) - Rahmen, Namen, Entfernung und Lebensbalken
-//  der Gegner im Bild. Ab Werk AUS.
+//  Enemy ESP (since 1.2.0) - boxes, names, distance and health bar
+//  of the enemies on screen. OFF by default.
 //
-//  WIE GEZEICHNET WIRD (aus der Erfahrung mit QuestItemESP, siehe dort
+//  HOW IT IS DRAWN (from the experience with QuestItemESP, see there
 //  MarkenKamera.cs / Anzeigen.cs):
-//   * Kamera: die Kamera, die das Bild wirklich zeichnet (Camera.main,
-//     "FPS Camera"), NICHT CameraManager.Instance.Camera - die kann die
-//     Waffenkamera mit anderem Blickwinkel sein.
-//   * Umrechnung in 0..1 (Viewport) statt in Pixel der Kamera: Mit
-//     Aufloesungsskalierung / FSR 4 (Render 2560x1440 -> Ausgabe 3840x2160)
-//     liefert WorldToScreenPoint Pixel der Render-Aufloesung, OnGUI zeichnet
-//     aber in Fensteraufloesung. 0..1 mal Screen.width/height passt immer.
-//     Gerechnet wird mit nonJitteredProjectionMatrix, damit das
-//     Sub-Pixel-Zittern des Hochskalierers die Rahmen nicht wackeln laesst.
-//   * Gezeichnet wird mit IMGUI AUF das fertige Bild: kein Tiefentest, keine
-//     Occlusion-Culling-Probleme (Rahmen sind durch Waende sichtbar).
-//   * Wann: nicht im Inventar/Menue, nicht nach dem Tod, nicht in der
-//     Verfolgerperspektive, nicht beim Zielen durch ein vergroesserndes
-//     Visier (dessen Linsenbild hat eigene Kamera/Blickwinkel; abschaltbar
-//     per Einstellung, dann stimmt die Lage aber nicht).
+//   * Camera: the camera that really renders the image (Camera.main,
+//     "FPS Camera"), NOT CameraManager.Instance.Camera - that can be the
+//     weapon camera with a different field of view.
+//   * Conversion to 0..1 (viewport) instead of camera pixels: with
+//     resolution scaling / FSR 4 (render 2560x1440 -> output 3840x2160)
+//     WorldToScreenPoint returns pixels of the render resolution, but OnGUI draws
+//     in window resolution. 0..1 times Screen.width/height always fits.
+//     Computation uses nonJitteredProjectionMatrix, so that the
+//     sub-pixel jitter of the upscaler does not make the boxes wobble.
+//   * Drawing uses IMGUI ON TOP of the finished image: no depth test, no
+//     occlusion culling problems (boxes are visible through walls).
+//   * When: not in the inventory/menu, not after death, not in the
+//     third-person view, not while aiming through a magnifying
+//     sight (its lens image has its own camera/field of view; can be turned off
+//     via setting, but then the position is wrong).
 //
-//  LEISTUNG: keine Zuweisungen je Bild (Eintraege, Strings und Strahlpuffer
-//  werden wiederverwendet), Sichtpruefungen gedrosselt (Standard 8 Hz je
-//  Gegner, hoechstens 6 Gegner je Bild), bei ausgeschaltetem ESP laeuft
-//  nur eine Tastenabfrage.
+//  PERFORMANCE: no allocations per frame (entries, strings and ray buffers
+//  are reused), sight checks throttled (default 8 Hz per
+//  opponent, at most 6 opponents per frame), with ESP switched off only
+//  a key query runs.
 // ---------------------------------------------------------------
 using System;
 using System.Collections.Generic;
@@ -152,7 +152,7 @@ namespace Zielhilfe
 		}
 	}
 
-	/// <summary>Gemeinsamer Zustand zwischen Rechner (Update) und Zeichner (OnGUI).</summary>
+	/// <summary>Shared state between calculator (Update) and drawer (OnGUI).</summary>
 	internal sealed class EspEintrag
 	{
 		public Player Spieler;
@@ -174,7 +174,7 @@ namespace Zielhilfe
 		public static bool Zeichnen;
 		public static Player Ich;
 
-		// "123 m" - je ganzer Meter nur einmal erzeugt.
+		// "123 m" - created only once per whole meter.
 		private static readonly string[] _meterText = new string[1601];
 
 		public static string Meter(float m)
@@ -184,9 +184,11 @@ namespace Zielhilfe
 		}
 	}
 
-	/// <summary>Rechner: Tastenabfrage, Gegnerliste (4x je Sekunde), gedrosselte Sichtpruefung, Lebenswerte.</summary>
+	/// <summary>Calculator: key query, opponent list (4x per second), throttled sight check, health values.</summary>
 	internal sealed class EnemyEsp : MonoBehaviour
 	{
+		public EnemyEsp(IntPtr pointer) : base(pointer) { }
+
 		private EspZeichner _zeichner;
 		private float _naechsteListe;
 		private int _kameraFrame = -1000;
@@ -196,7 +198,7 @@ namespace Zielhilfe
 		private bool _war;
 		private readonly List<Player> _weg = new List<Player>(16);
 		private readonly Dictionary<Collider, bool> _durch = new Dictionary<Collider, bool>(256);
-		private static readonly RaycastHit[] Strahl = new RaycastHit[24];
+		private static readonly Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit> Strahl = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit>(24);
 
 		private void Awake()
 		{
@@ -267,7 +269,7 @@ namespace Zielhilfe
 			}
 		}
 
-		/// <summary>Camera.main ("FPS Camera") - die Kamera, die das Bild zeichnet.</summary>
+		/// <summary>Camera.main ("FPS Camera") - the camera that renders the image.</summary>
 		private Camera KameraHolen()
 		{
 			Camera k = EspDaten.Kamera;
@@ -288,7 +290,7 @@ namespace Zielhilfe
 			return k;
 		}
 
-		// Wann darf gezeichnet werden (nach QuestItemESP/Anzeigen.cs).
+		// When drawing is allowed (following QuestItemESP/Anzeigen.cs).
 		private bool Erlaubt(Player ich)
 		{
 			try
@@ -382,7 +384,7 @@ namespace Zielhilfe
 
 		private void ListeErneuern(Player ich)
 		{
-			List<Player> alle = Spielzugriff.Welt?.AllAlivePlayersList;
+			Il2CppSystem.Collections.Generic.List<Player> alle = Spielzugriff.Welt?.AllAlivePlayersList;
 			if (alle == null)
 			{
 				EspDaten.Anzahl = 0;
@@ -451,7 +453,7 @@ namespace Zielhilfe
 			}
 		}
 
-		// Sichtpruefung und Lebenswert, gedrosselt.
+		// Sight check and health value, throttled.
 		private void Pruefen(Player ich, Camera kam, float jetzt)
 		{
 			float takt = EspEinstellungen.SichtTakt.Value;
@@ -491,14 +493,14 @@ namespace Zielhilfe
 		{
 			if (Durchschuss.NurOptisch)
 			{
-				// Ab 1.4.7: dieselbe optische Sicht wie die Zielhilfe (Laub,
-				// Planen/Stoff verdecken, nur Klarglas/Gitter durchsichtig) - Kopf,
-				// Brust oder Becken. Ergebnis-Ablage je Bild in Sichtlinie.
+				// Since 1.4.7: the same optical sight as the aim assist (foliage,
+				// tarps/cloth block, only clear glass/grating see-through) - head,
+				// chest or pelvis. Result storage per frame in Sichtlinie.
 				return Zielpunkt.Sichtlinie(auge, Zielpunkt.Fuer(p), p, out _, out _, out _)
 					|| Zielpunkt.Sichtlinie(auge, Zielpunkt.Koerper(p), p, out _, out _, out _)
 					|| Zielpunkt.Sichtlinie(auge, Zielpunkt.Becken(p), p, out _, out _, out _);
 			}
-			HashSet<Collider> zielK = null;
+			Il2CppSystem.Collections.Generic.HashSet<Collider> zielK = null;
 			Transform wurzel = null;
 			Vector3 kopf;
 			try
@@ -518,7 +520,7 @@ namespace Zielhilfe
 			return Frei(auge, p.Position + Vector3.up * 1.1f, zielK, wurzel);
 		}
 
-		private bool Frei(Vector3 start, Vector3 punkt, HashSet<Collider> zielK, Transform wurzel)
+		private bool Frei(Vector3 start, Vector3 punkt, Il2CppSystem.Collections.Generic.HashSet<Collider> zielK, Transform wurzel)
 		{
 			Vector3 weg = punkt - start;
 			float laenge = weg.magnitude;
@@ -534,8 +536,8 @@ namespace Zielhilfe
 				{
 					continue;
 				}
-				// Durchschiessbares (Glas, Gitter ...) einmal je Kollider
-				// bewerten und merken - die Bewertung erzeugt Texte.
+				// Evaluate penetrables (glass, grating ...) once per collider
+				// and remember them - the evaluation creates strings.
 				if (!_durch.TryGetValue(c, out bool durch))
 				{
 					durch = Durchschuss.Durchlaessig(c, out _);
@@ -571,9 +573,11 @@ namespace Zielhilfe
 		}
 	}
 
-	/// <summary>Zeichner (OnGUI). Nur aktiv, solange der Rechner zeichnen will.</summary>
+	/// <summary>Drawer (OnGUI). Only active while the calculator wants to draw.</summary>
 	internal sealed class EspZeichner : MonoBehaviour
 	{
+		public EspZeichner(IntPtr pointer) : base(pointer) { }
+
 		private GUIStyle _stil;
 		private int _stilGroesse = -1;
 		private Texture2D _weiss;
@@ -596,10 +600,10 @@ namespace Zielhilfe
 				_stil = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, clipping = TextClipping.Overflow, wordWrap = false };
 				_weiss = Texture2D.whiteTexture;
 			}
-			// Andere Mods setzen GUI.matrix (Skalierung/Verschiebung fuer ihre
-			// Oberflaechen) und setzen sie nicht zurueck. Dann landen unsere in
-			// Bildschirmpixeln gerechneten Kaesten verschoben (z. B. "im Boden").
-			// Darum fuer unser Zeichnen immer die Einheitsmatrix.
+			// Other mods set GUI.matrix (scaling/offset for their
+			// UIs) and do not reset it. Then our boxes, computed in
+			// screen pixels, land shifted (e.g. "in the ground").
+			// Therefore always use the identity matrix for our drawing.
 			Matrix4x4 guiVorher = GUI.matrix;
 			if (!_diagGeschrieben)
 			{
@@ -618,16 +622,16 @@ namespace Zielhilfe
 			float sw = Screen.width;
 			float sh = Screen.height;
 			Rect kr = kam.rect;
-			// Hochskalierer (FSR4Bridge, DLSS-Mods) verkleinern camera.rect auf den
-			// Renderanteil (z. B. 0,59 x 0,59 links unten) und ziehen das Bild danach
-			// auf den ganzen Bildschirm. Sichtbar ist also immer das volle Bild -
-			// mit dem verkleinerten rect landeten die Kaesten zu tief und zu weit links.
-			// Erkennung: rect beginnt bei 0/0 und ist gleichmaessig verkleinert.
+			// Upscalers (FSR4Bridge, DLSS mods) shrink camera.rect to the
+			// render fraction (e.g. 0.59 x 0.59 bottom left) and then stretch the image
+			// to the whole screen. So what is visible is always the full image -
+			// with the shrunken rect the boxes ended up too low and too far left.
+			// Detection: rect starts at 0/0 and is uniformly shrunk.
 			if (kr.x == 0f && kr.y == 0f && kr.width < 0.999f && Mathf.Abs(kr.width - kr.height) < 0.01f)
 			{
 				kr = new Rect(0f, 0f, 1f, 1f);
 			}
-			// Ohne Zittern des Hochskalierers (FSR/TAA): nicht verwackelte Projektion.
+			// Without the upscaler jitter (FSR/TAA): non-jittered projection.
 			Matrix4x4 m = kam.nonJitteredProjectionMatrix * kam.worldToCameraMatrix;
 			float pxMeter = m.m11 * 0.5f * sh * kr.height;
 			float schrift = Mathf.Max(8f, sh * EspEinstellungen.SchriftProzent.Value * 0.01f);
